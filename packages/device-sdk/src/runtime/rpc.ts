@@ -1,0 +1,63 @@
+import { DeviceError, type DeviceErrorCode } from '../types.js';
+import type { DeviceGateway } from './device-runtime.js';
+
+/**
+ * Edge <-> central wire protocol (JSON over WebSocket, edge dials out).
+ * Version the protocol so central can refuse incompatible agents.
+ */
+export const EDGE_PROTOCOL_VERSION = 1;
+
+export const RPC_METHODS = [
+  'discover',
+  'probe',
+  'getStreamUri',
+  'getRecordingSummary',
+  'searchRecordings',
+  'getPlaybackSource',
+  'createMediaSession',
+  'getMediaSession',
+  'closeMediaSession',
+  'invalidate',
+  'ping',
+] as const satisfies readonly (keyof DeviceGateway)[];
+
+export type RpcMethod = (typeof RPC_METHODS)[number];
+
+export type EdgeMessage =
+  | { type: 'hello'; protocol: number; agentVersion: string; hostname: string; mediaHost: string }
+  | { type: 'req'; id: string; method: RpcMethod; params: unknown[] }
+  | { type: 'res'; id: string; ok: true; result: unknown }
+  | { type: 'res'; id: string; ok: false; error: { code: string; message: string } };
+
+/** JSON with Date round-tripping ({"$date": iso}). */
+export function encodeMessage(msg: EdgeMessage): string {
+  return JSON.stringify(msg, function (this: Record<string, unknown>, key, value) {
+    const raw = this[key];
+    return raw instanceof Date ? { $date: raw.toISOString() } : value;
+  });
+}
+
+export function decodeMessage(text: string): EdgeMessage {
+  const msg = JSON.parse(text, (_k, v) =>
+    v && typeof v === 'object' && !Array.isArray(v) && typeof v.$date === 'string' && Object.keys(v).length === 1 ? new Date(v.$date) : v,
+  ) as EdgeMessage;
+  if (!msg || typeof msg !== 'object' || typeof (msg as { type?: unknown }).type !== 'string') throw new Error('invalid edge message');
+  return msg;
+}
+
+/** Execute an RPC request against a local gateway (edge side). */
+export async function dispatchRpc(gateway: DeviceGateway, method: string, params: unknown): Promise<unknown> {
+  if (!(RPC_METHODS as readonly string[]).includes(method)) throw new DeviceError('NOT_SUPPORTED', `unknown RPC method ${method}`);
+  if (!Array.isArray(params)) throw new DeviceError('BAD_RESPONSE', 'RPC params must be an array');
+  const fn = (gateway as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>)[method]!;
+  return fn.apply(gateway, params);
+}
+
+export function rpcError(err: unknown): { code: string; message: string } {
+  if (err instanceof DeviceError) return { code: err.code, message: err.message };
+  return { code: 'DEVICE_FAULT', message: (err as Error)?.message ?? String(err) };
+}
+
+export function rpcErrorToDeviceError(e: { code: string; message: string }): DeviceError {
+  return new DeviceError(e.code as DeviceErrorCode, e.message);
+}

@@ -1,0 +1,225 @@
+import { randomBytes } from 'node:crypto';
+import {
+  decodeMessage,
+  EDGE_PROTOCOL_VERSION,
+  encodeMessage,
+  rpcErrorToDeviceError,
+  type DeviceGateway,
+  type EdgeMessage,
+  type RpcMethod,
+} from '@unoview/device-sdk';
+import type { FastifyBaseLogger } from 'fastify';
+import type { WebSocket } from 'ws';
+import type { Db } from '../../db/db.js';
+import { randomToken, safeEqual, sha256 } from '../../lib/crypto.js';
+import { notFound, unavailable } from '../../lib/errors.js';
+
+const TIMEOUTS: Partial<Record<RpcMethod, number>> = { discover: 25_000, probe: 90_000, searchRecordings: 90_000 };
+
+interface Pending {
+  resolve: (v: unknown) => void;
+  reject: (e: Error) => void;
+  timer: NodeJS.Timeout;
+}
+
+/** One connected edge agent; implements DeviceGateway by RPC. */
+export class EdgeConnection {
+  private readonly pending = new Map<string, Pending>();
+  readonly gateway: DeviceGateway;
+  hello: Extract<EdgeMessage, { type: 'hello' }> | null = null;
+  private alive = true;
+  private readonly heartbeat: NodeJS.Timeout;
+
+  constructor(
+    readonly agentId: string,
+    readonly siteId: string,
+    private readonly socket: WebSocket,
+    private readonly log: FastifyBaseLogger,
+    private readonly onClose: () => void,
+  ) {
+    const call = (method: RpcMethod) => (...params: unknown[]) => this.call(method, params);
+    this.gateway = {
+      discover: call('discover') as DeviceGateway['discover'],
+      probe: call('probe') as DeviceGateway['probe'],
+      getStreamUri: call('getStreamUri') as DeviceGateway['getStreamUri'],
+      getRecordingSummary: call('getRecordingSummary') as DeviceGateway['getRecordingSummary'],
+      searchRecordings: call('searchRecordings') as DeviceGateway['searchRecordings'],
+      getPlaybackSource: call('getPlaybackSource') as DeviceGateway['getPlaybackSource'],
+      createMediaSession: call('createMediaSession') as DeviceGateway['createMediaSession'],
+      getMediaSession: call('getMediaSession') as DeviceGateway['getMediaSession'],
+      closeMediaSession: call('closeMediaSession') as DeviceGateway['closeMediaSession'],
+      invalidate: call('invalidate') as DeviceGateway['invalidate'],
+      ping: call('ping') as DeviceGateway['ping'],
+    };
+    socket.on('message', (data) => this.onMessage(String(data)));
+    socket.on('pong', () => (this.alive = true));
+    socket.on('close', () => this.shutdown());
+    socket.on('error', () => this.shutdown());
+    this.heartbeat = setInterval(() => {
+      if (!this.alive) {
+        socket.terminate();
+        return;
+      }
+      this.alive = false;
+      socket.ping();
+    }, 20_000);
+    this.heartbeat.unref();
+  }
+
+  private shutdown(): void {
+    clearInterval(this.heartbeat);
+    for (const p of this.pending.values()) {
+      clearTimeout(p.timer);
+      p.reject(unavailable('edge agent disconnected'));
+    }
+    this.pending.clear();
+    this.onClose();
+  }
+
+  close(): void {
+    this.socket.close(4000, 'replaced');
+  }
+
+  private onMessage(text: string): void {
+    let msg: EdgeMessage;
+    try {
+      msg = decodeMessage(text);
+    } catch {
+      this.log.warn({ agentId: this.agentId }, 'invalid message from edge agent');
+      return;
+    }
+    if (msg.type === 'hello') {
+      if (msg.protocol !== EDGE_PROTOCOL_VERSION) {
+        this.socket.close(4002, 'protocol version mismatch');
+        return;
+      }
+      this.hello = msg;
+      return;
+    }
+    if (msg.type === 'res') {
+      const p = this.pending.get(msg.id);
+      if (!p) return;
+      this.pending.delete(msg.id);
+      clearTimeout(p.timer);
+      if (msg.ok) p.resolve(msg.result);
+      else p.reject(rpcErrorToDeviceError(msg.error));
+    }
+    // Edge agents may not send requests to the central service.
+  }
+
+  call(method: RpcMethod, params: unknown[]): Promise<any> {
+    const id = randomBytes(8).toString('hex');
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(unavailable(`edge agent did not answer ${method} in time`));
+      }, TIMEOUTS[method] ?? 30_000);
+      this.pending.set(id, { resolve, reject, timer });
+      this.socket.send(encodeMessage({ type: 'req', id, method, params }));
+    });
+  }
+}
+
+export class EdgeHub {
+  private readonly connections = new Map<string, EdgeConnection>(); // by siteId
+
+  constructor(
+    private readonly db: Db,
+    private readonly log: FastifyBaseLogger,
+  ) {}
+
+  /** Create (or rotate) the agent credential for an edge site. The token is returned once. */
+  async provision(siteId: string, name: string): Promise<{ agentId: string; token: string }> {
+    const secret = randomToken(32);
+    const { rows } = await this.db.query(
+      `INSERT INTO edge_agents (site_id, name, token_hash) VALUES ($1, $2, $3)
+       ON CONFLICT (site_id) DO UPDATE SET token_hash = EXCLUDED.token_hash, name = EXCLUDED.name, revoked = false
+       RETURNING id`,
+      [siteId, name, sha256(secret)],
+    );
+    const agentId: string = rows[0].id;
+    this.connections.get(siteId)?.close();
+    return { agentId, token: `${agentId}.${secret}` };
+  }
+
+  async revoke(siteId: string): Promise<void> {
+    await this.db.query('UPDATE edge_agents SET revoked = true WHERE site_id = $1', [siteId]);
+    this.connections.get(siteId)?.close();
+  }
+
+  /** Verify `Bearer <agentId>.<secret>`. */
+  async authenticate(authorization: string | undefined): Promise<{ agentId: string; siteId: string } | null> {
+    const m = /^Bearer ([0-9a-f-]{36})\.([A-Za-z0-9_-]{20,128})$/.exec(authorization ?? '');
+    if (!m) return null;
+    const { rows } = await this.db.query('SELECT id, site_id, token_hash, revoked FROM edge_agents WHERE id = $1', [m[1]]);
+    const r = rows[0];
+    if (!r || r.revoked || !safeEqual(r.token_hash, sha256(m[2]!))) return null;
+    return { agentId: r.id, siteId: r.site_id };
+  }
+
+  attach(agentId: string, siteId: string, socket: WebSocket, remoteIp: string): void {
+    this.connections.get(siteId)?.close();
+    const conn = new EdgeConnection(agentId, siteId, socket, this.log, () => {
+      if (this.connections.get(siteId) === conn) this.connections.delete(siteId);
+      this.log.info({ agentId, siteId }, 'edge agent disconnected');
+    });
+    this.connections.set(siteId, conn);
+    this.log.info({ agentId, siteId, remoteIp }, 'edge agent connected');
+    void this.db.query('UPDATE edge_agents SET last_seen_at = now() WHERE id = $1', [agentId]);
+    const t = setInterval(() => {
+      if (this.connections.get(siteId) !== conn) return clearInterval(t);
+      if (conn.hello) {
+        void this.db.query('UPDATE edge_agents SET last_seen_at = now(), agent_version = $2, agent_hostname = $3, media_host = $4 WHERE id = $1', [
+          agentId,
+          conn.hello.agentVersion,
+          conn.hello.hostname,
+          conn.hello.mediaHost,
+        ]);
+      }
+    }, 30_000);
+    t.unref();
+  }
+
+  gatewayFor(siteId: string): DeviceGateway {
+    const conn = this.connections.get(siteId);
+    if (!conn) throw unavailable('the edge agent for this site is offline');
+    return conn.gateway;
+  }
+
+  isOnline(siteId: string): boolean {
+    return this.connections.has(siteId);
+  }
+
+  async listSites(): Promise<unknown[]> {
+    const { rows } = await this.db.query(
+      `SELECT s.*, a.id AS agent_id, a.name AS agent_name, a.revoked, a.last_seen_at, a.agent_version, a.agent_hostname, a.media_host,
+              (SELECT count(*) FROM devices d WHERE d.site_id = s.id)::int AS device_count
+       FROM sites s LEFT JOIN edge_agents a ON a.site_id = s.id ORDER BY s.created_at`,
+    );
+    return rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      mode: r.mode,
+      deviceCount: r.device_count,
+      createdAt: new Date(r.created_at).toISOString(),
+      agent: r.agent_id
+        ? {
+            id: r.agent_id,
+            name: r.agent_name,
+            revoked: r.revoked,
+            online: this.isOnline(r.id),
+            lastSeenAt: r.last_seen_at ? new Date(r.last_seen_at).toISOString() : null,
+            version: r.agent_version,
+            hostname: r.agent_hostname,
+            mediaHost: r.media_host,
+          }
+        : null,
+    }));
+  }
+
+  async siteMode(siteId: string): Promise<'local' | 'edge'> {
+    const { rows } = await this.db.query('SELECT mode FROM sites WHERE id = $1', [siteId]);
+    if (!rows[0]) throw notFound('site');
+    return rows[0].mode;
+  }
+}

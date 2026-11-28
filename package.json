@@ -1,0 +1,35 @@
+{
+  "name": "unoview",
+  "version": "0.1.0",
+  "private": true,
+  "description": "UNOview - ONVIF Video Management System prototype",
+  "type": "module",
+  "workspaces": [
+    "packages/device-sdk",
+    "apps/server",
+    "apps/edge-agent",
+    "apps/web"
+  ],
+  "scripts": {
+    "build": "npm run build -w @unoview/device-sdk && npm run build -w @unoview/server && npm run build -w @unoview/edge-agent && npm run build -w @unoview/web",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "dev:server": "npm run dev -w @unoview/server",
+    "dev:web": "npm run dev -w @unoview/web",
+    "dev:edge": "npm run dev -w @unoview/edge-agent",
+    "discover": "tsx --conditions=development packages/device-sdk/scripts/discover.ts",
+    "probe": "tsx --conditions=development packages/device-sdk/scripts/probe.ts",
+    "dev:emulators": "tsx --conditions=development scripts/dev/emulator-stack.ts",
+    "test:e2e": "tsx --conditions=development scripts/e2e/pipeline.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "tsx": "^4.20.0",
+    "typescript": "~5.9.3",
+    "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

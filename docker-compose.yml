@@ -1,0 +1,103 @@
+# UNOview — local deployment (all services on one host inside the customer network).
+#
+#   docker compose up -d --build
+#
+# Configure secrets in .env (copy .env.example). See docs/DEPLOYMENT.md.
+#
+# Networking note: WS-Discovery multicast cannot leave a Docker bridge network.
+# On Linux, use the host-network override for full multicast discovery:
+#   docker compose -f docker-compose.yml -f docker-compose.host.yml up -d --build
+# With the default bridge network, use "Also probe subnet" (unicast sweep) or
+# add devices by address.
+
+name: unoview
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: unoview
+      POSTGRES_USER: unoview
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U unoview -d unoview']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [backend]
+
+  mediamtx:
+    image: bluenviron/mediamtx:1.21.4
+    restart: unless-stopped
+    command: ['/mediamtx.yml']
+    volumes:
+      - ./infra/mediamtx/mediamtx.yml:/mediamtx.yml:ro
+    environment:
+      MTX_AUTHINTERNALUSERS_0_PASS: ${MEDIAMTX_API_PASS:?set MEDIAMTX_API_PASS in .env}
+      # Address browsers use to reach WebRTC ICE (this host's LAN or public IP).
+      MTX_WEBRTCADDITIONALHOSTS: ${PUBLIC_HOST:-}
+    ports:
+      # Only the WebRTC media port is exposed; API/WHEP/HLS stay internal (proxied by the server).
+      - '8189:8189/udp'
+      - '8189:8189/tcp'
+    networks:
+      backend:
+        ipv4_address: 172.28.0.10
+
+  server:
+    build:
+      context: .
+      dockerfile: infra/docker/server.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mediamtx:
+        condition: service_started
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      PORT: 8080
+      DATABASE_URL: postgres://unoview:${POSTGRES_PASSWORD}@postgres:5432/unoview
+      MEDIAMTX_API_URL: http://mediamtx:9997
+      MEDIAMTX_WEBRTC_URL: http://mediamtx:8889
+      MEDIAMTX_HLS_URL: http://mediamtx:8888
+      RTSP_PROXY_LISTEN_HOST: 0.0.0.0
+      RTSP_PROXY_PORT: 8555
+      RTSP_PROXY_ADVERTISE_HOST: server
+      # Only the media gateway may pull from the RTSP proxy.
+      RTSP_PROXY_ALLOWED_CLIENTS: 172.28.0.10
+    ports:
+      - '${HTTP_PORT:-8080}:8080'
+    networks:
+      backend:
+        ipv4_address: 172.28.0.20
+
+  # Optional: an edge agent for testing the remote/hybrid topology on one machine.
+  #   docker compose --profile edge up -d
+  edge-agent:
+    profiles: [edge]
+    build:
+      context: .
+      dockerfile: infra/docker/edge-agent.Dockerfile
+    restart: unless-stopped
+    environment:
+      CENTRAL_URL: ${EDGE_CENTRAL_URL:-ws://server:8080/api/edge/connect}
+      EDGE_TOKEN: ${EDGE_TOKEN:-}
+      EDGE_MEDIA_HOST: ${EDGE_MEDIA_HOST:-edge-agent}
+      RTSP_PROXY_ALLOWED_CLIENTS: 172.28.0.10
+    networks: [backend]
+
+networks:
+  backend:
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16
+
+volumes:
+  pgdata:

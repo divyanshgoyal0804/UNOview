@@ -1,0 +1,78 @@
+import { z } from 'zod';
+import { DEFAULT_ALLOWED_CIDRS, DEFAULT_DENIED_CIDRS } from '@unoview/device-sdk';
+
+const csv = (fallback: string[]) =>
+  z
+    .string()
+    .optional()
+    .transform((v) => (v === undefined || v.trim() === '' ? fallback : v.split(',').map((s) => s.trim()).filter(Boolean)));
+
+const bool = (fallback: boolean) =>
+  z
+    .string()
+    .optional()
+    .transform((v) => (v === undefined || v === '' ? fallback : ['1', 'true', 'yes', 'on'].includes(v.toLowerCase())));
+
+const schema = z.object({
+  NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
+  HOST: z.string().default('0.0.0.0'),
+  PORT: z.coerce.number().int().min(1).max(65535).default(8080),
+  LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
+  DATABASE_URL: z.string().min(1),
+
+  /** 32-byte key, base64. Generate: `openssl rand -base64 32`. */
+  CREDENTIAL_ENCRYPTION_KEY: z.string().min(1),
+  /** Optional previous key for rotation (decrypt only). */
+  CREDENTIAL_ENCRYPTION_KEY_PREVIOUS: z.string().optional(),
+
+  SESSION_TTL_HOURS: z.coerce.number().positive().default(12),
+  COOKIE_SECURE: bool(false),
+  /** Comma-separated allowed browser origins for state-changing requests (CSRF defence). */
+  ALLOWED_ORIGINS: csv([]),
+  TRUST_PROXY: bool(false),
+
+  /** Created on first start when the users table is empty. */
+  BOOTSTRAP_ADMIN_USERNAME: z.string().optional(),
+  BOOTSTRAP_ADMIN_PASSWORD: z.string().optional(),
+
+  DEVICE_ALLOWED_CIDRS: csv(DEFAULT_ALLOWED_CIDRS),
+  DEVICE_DENIED_CIDRS: csv(DEFAULT_DENIED_CIDRS),
+  DEVICE_DENIED_PORTS: csv([]).transform((l) => l.map(Number).filter((n) => Number.isInteger(n))),
+  DEVICE_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60000).default(8000),
+  /** Background device health check interval; 0 disables. */
+  HEALTH_CHECK_INTERVAL_SEC: z.coerce.number().int().min(0).max(3600).default(60),
+  /** Allow GET /api/onvif/discover to run without auth. Never enable in production. */
+  DISCOVERY_DEV_UNAUTHENTICATED: bool(false),
+
+  /** MediaMTX control API and reader endpoints (internal network only). */
+  MEDIAMTX_API_URL: z.string().url().default('http://127.0.0.1:9997'),
+  MEDIAMTX_WEBRTC_URL: z.string().url().default('http://127.0.0.1:8889'),
+  MEDIAMTX_HLS_URL: z.string().url().default('http://127.0.0.1:8888'),
+  MEDIAMTX_API_USER: z.string().default('unoview'),
+  MEDIAMTX_API_PASS: z.string().min(1),
+
+  /** RTSP proxy (replay + live passthrough). Must be reachable by MediaMTX only. */
+  RTSP_PROXY_LISTEN_HOST: z.string().default('127.0.0.1'),
+  RTSP_PROXY_PORT: z.coerce.number().int().min(0).max(65535).default(8555),
+  RTSP_PROXY_ADVERTISE_HOST: z.string().default('127.0.0.1'),
+  RTSP_PROXY_ALLOWED_CLIENTS: csv([]),
+
+  /** Serve the built web UI from this directory (production single-origin deployment). */
+  WEB_DIST_DIR: z.string().optional(),
+});
+
+export type AppConfig = z.infer<typeof schema>;
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
+  const parsed = schema.safeParse(env);
+  if (!parsed.success) {
+    const issues = parsed.error.issues.map((i) => `  ${i.path.join('.')}: ${i.message}`).join('\n');
+    throw new Error(`Invalid configuration:\n${issues}`);
+  }
+  const cfg = parsed.data;
+  if (cfg.NODE_ENV === 'production') {
+    if (cfg.DISCOVERY_DEV_UNAUTHENTICATED) throw new Error('DISCOVERY_DEV_UNAUTHENTICATED must not be enabled in production');
+    if (!cfg.COOKIE_SECURE) throw new Error('COOKIE_SECURE must be true in production (serve over HTTPS)');
+  }
+  return cfg;
+}

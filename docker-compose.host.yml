@@ -1,0 +1,22 @@
+# Linux only: run the server and media gateway on the host network so that
+# WS-Discovery multicast reaches cameras on the LAN.
+services:
+  postgres:
+    ports:
+      - '127.0.0.1:5432:5432'
+  mediamtx:
+    network_mode: host
+    networks: !reset {}
+    ports: !reset []
+  server:
+    network_mode: host
+    networks: !reset {}
+    ports: !reset []
+    environment:
+      DATABASE_URL: postgres://unoview:${POSTGRES_PASSWORD}@127.0.0.1:5432/unoview
+      MEDIAMTX_API_URL: http://127.0.0.1:9997
+      MEDIAMTX_WEBRTC_URL: http://127.0.0.1:8889
+      MEDIAMTX_HLS_URL: http://127.0.0.1:8888
+      RTSP_PROXY_LISTEN_HOST: 127.0.0.1
+      RTSP_PROXY_ADVERTISE_HOST: 127.0.0.1
+      RTSP_PROXY_ALLOWED_CLIENTS: 127.0.0.1

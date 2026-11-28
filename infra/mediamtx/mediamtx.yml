@@ -1,0 +1,83 @@
+# MediaMTX configuration for UNOview (media gateway).
+#
+# Paths are created dynamically by the UNOview server through the control API.
+# MediaMTX never receives camera credentials: every source is an opaque
+# session URL on the UNOview RTSP proxy (rtsp://<server>:8555/replay/<id>/...).
+#
+# Only the WebRTC ICE port (8189 udp/tcp) needs to be reachable by browsers.
+# The API (9997), WHEP/HLS HTTP (8889/8888) and RTSP (8554) ports should only
+# be reachable by the UNOview server: signalling is proxied through the server,
+# which enforces authentication and camera permissions.
+
+logLevel: info
+logDestinations: [stdout]
+
+readTimeout: 10s
+writeTimeout: 10s
+writeQueueSize: 1024
+
+# ---- Authentication ----
+# The server authenticates with these internal users. Passwords are injected
+# with environment variables (MTX_AUTHINTERNALUSERS_0_PASS, ...), see docker-compose.yml.
+authMethod: internal
+authInternalUsers:
+  - user: unoview
+    pass: change-me
+    ips: []
+    permissions:
+      - action: api
+      - action: read
+      - action: playback
+      - action: publish
+  # Metrics/pprof are disabled; nothing else is permitted anonymously.
+
+# ---- Control API ----
+api: true
+apiAddress: :9997
+
+metrics: false
+pprof: false
+playback: false
+
+# ---- RTSP server (not used by browsers) ----
+rtsp: true
+rtspTransports: [tcp]
+rtspAddress: :8554
+rtspsAddress: :8322
+rtpAddress: :8000
+rtcpAddress: :8001
+
+rtmp: false
+srt: false
+moq: false
+
+# ---- HLS (fallback) ----
+hls: true
+hlsAddress: :8888
+hlsAllowOrigins: []
+hlsVariant: lowLatency
+hlsSegmentCount: 7
+hlsSegmentDuration: 1s
+hlsPartDuration: 200ms
+hlsAlwaysRemux: false
+
+# ---- WebRTC (primary, low latency) ----
+webrtc: true
+webrtcAddress: :8889
+webrtcAllowOrigins: []
+webrtcLocalUDPAddress: :8189
+webrtcLocalTCPAddress: :8189
+webrtcIPsFromInterfaces: true
+# Set to the host's LAN / public IP when running in Docker so browsers can reach ICE candidates.
+webrtcAdditionalHosts: []
+webrtcICEServers2: []
+webrtcHandshakeTimeout: 10s
+webrtcTrackGatherTimeout: 2s
+
+pathDefaults:
+  rtspTransport: tcp
+  # sourceOnDemand is set per path by the server (it is invalid for publisher paths).
+
+paths:
+  # No static paths; UNOview manages them. Reject publishing to unknown paths.
+  all_others:

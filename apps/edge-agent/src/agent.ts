@@ -1,0 +1,109 @@
+import os from 'node:os';
+import {
+  decodeMessage,
+  dispatchRpc,
+  EDGE_PROTOCOL_VERSION,
+  encodeMessage,
+  rpcError,
+  type DeviceGateway,
+} from '@unoview/device-sdk';
+import WebSocket from 'ws';
+
+export interface EdgeAgentOptions {
+  /** wss://central.example.com/api/edge/connect */
+  centralUrl: string;
+  /** `<agentId>.<secret>` issued by the central admin UI/API. */
+  token: string;
+  /** Address the central media gateway uses to reach this agent's RTSP proxy (e.g. Tailscale IP). */
+  mediaHost: string;
+  gateway: DeviceGateway;
+  version?: string;
+  /** Pin the central server's TLS certificate authority (PEM). */
+  ca?: string;
+  log?: (level: 'info' | 'warn' | 'error', msg: string, data?: Record<string, unknown>) => void;
+}
+
+/**
+ * Outbound-only connection to the central platform. The agent never listens on
+ * the WAN; it dials out, authenticates with its token, and executes device RPCs
+ * locally. Reconnects with capped exponential backoff + jitter.
+ */
+export class EdgeAgent {
+  private ws: WebSocket | null = null;
+  private stopped = false;
+  private attempt = 0;
+  private timer: NodeJS.Timeout | null = null;
+  connected = false;
+
+  constructor(private readonly opts: EdgeAgentOptions) {
+    const u = new URL(opts.centralUrl);
+    if (u.protocol !== 'wss:' && u.protocol !== 'ws:') throw new Error('centralUrl must be ws:// or wss://');
+  }
+
+  start(): void {
+    this.stopped = false;
+    this.connect();
+  }
+
+  stop(): void {
+    this.stopped = true;
+    if (this.timer) clearTimeout(this.timer);
+    this.ws?.close(1000, 'agent stopping');
+  }
+
+  private log(level: 'info' | 'warn' | 'error', msg: string, data?: Record<string, unknown>) {
+    this.opts.log?.(level, msg, data);
+  }
+
+  private connect(): void {
+    const ws = new WebSocket(this.opts.centralUrl, {
+      headers: { Authorization: `Bearer ${this.opts.token}` },
+      handshakeTimeout: 10_000,
+      maxPayload: 4 * 1024 * 1024,
+      ...(this.opts.ca && { ca: this.opts.ca }),
+    });
+    this.ws = ws;
+    ws.on('open', () => {
+      this.attempt = 0;
+      this.connected = true;
+      this.log('info', 'connected to central');
+      ws.send(
+        encodeMessage({
+          type: 'hello',
+          protocol: EDGE_PROTOCOL_VERSION,
+          agentVersion: this.opts.version ?? '0.1.0',
+          hostname: os.hostname(),
+          mediaHost: this.opts.mediaHost,
+        }),
+      );
+    });
+    ws.on('message', (data) => void this.onMessage(ws, String(data)));
+    ws.on('unexpected-response', (_req, res) => {
+      this.log('error', 'central refused connection', { status: res.statusCode });
+    });
+    ws.on('error', (err) => this.log('warn', 'connection error', { error: err.message }));
+    ws.on('close', (code) => {
+      this.connected = false;
+      if (this.stopped) return;
+      const delay = Math.min(60_000, 1000 * 2 ** Math.min(this.attempt++, 6)) * (0.5 + Math.random() / 2);
+      this.log('warn', 'disconnected; reconnecting', { code, delayMs: Math.round(delay) });
+      this.timer = setTimeout(() => this.connect(), delay);
+    });
+  }
+
+  private async onMessage(ws: WebSocket, text: string): Promise<void> {
+    let msg;
+    try {
+      msg = decodeMessage(text);
+    } catch {
+      return;
+    }
+    if (msg.type !== 'req') return;
+    try {
+      const result = await dispatchRpc(this.opts.gateway, msg.method, msg.params);
+      ws.send(encodeMessage({ type: 'res', id: msg.id, ok: true, result: result ?? null }));
+    } catch (err) {
+      ws.send(encodeMessage({ type: 'res', id: msg.id, ok: false, error: rpcError(err) }));
+    }
+  }
+}

@@ -1,0 +1,226 @@
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import cookie from '@fastify/cookie';
+import rateLimit from '@fastify/rate-limit';
+import fastifyStatic from '@fastify/static';
+import websocket from '@fastify/websocket';
+import { DeviceError, DeviceRuntime, NetworkPolicy, RtspReplayProxy, type DeviceGateway } from '@unoview/device-sdk';
+import Fastify, { type FastifyInstance } from 'fastify';
+import type { AppConfig } from './config.js';
+import type { AppContext, GatewayResolver } from './context.js';
+import { createPool, migrate, type Db } from './db/db.js';
+import { SESSION_COOKIE } from './http.js';
+import { CredentialCipher } from './lib/crypto.js';
+import { deviceErrorToHttp, HttpError } from './lib/errors.js';
+import { AuthService, PermissionService } from './modules/auth/auth-service.js';
+import { authRoutes } from './modules/auth/routes.js';
+import { DeviceService } from './modules/devices/device-service.js';
+import { HealthMonitor } from './modules/devices/health-monitor.js';
+import { deviceRoutes } from './modules/devices/routes.js';
+import { discoveryRoutes } from './modules/discovery/routes.js';
+import { EdgeHub } from './modules/edge/edge-hub.js';
+import { edgeRoutes } from './modules/edge/routes.js';
+import { MediaMtxClient } from './modules/media/mediamtx-client.js';
+import { mediaRoutes, WhepRegistry } from './modules/media/routes.js';
+import { StreamManager } from './modules/media/stream-manager.js';
+import { PlaybackManager } from './modules/playback/playback-manager.js';
+import { playbackRoutes } from './modules/playback/routes.js';
+import { systemRoutes } from './modules/system/routes.js';
+
+export interface BuildOptions {
+  db?: Db;
+  /** Replace the local device runtime (tests). */
+  localGateway?: DeviceGateway;
+  mediamtx?: MediaMtxClient;
+  logger?: boolean;
+  disableHealthMonitor?: boolean;
+}
+
+export interface BuiltApp {
+  app: FastifyInstance;
+  ctx: AppContext;
+  proxy: RtspReplayProxy;
+  runtime: DeviceRuntime;
+  close(): Promise<void>;
+}
+
+const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+export async function buildApp(config: AppConfig, opts: BuildOptions = {}): Promise<BuiltApp> {
+  const app = Fastify({
+    trustProxy: config.TRUST_PROXY,
+    bodyLimit: 256 * 1024,
+    logger:
+      opts.logger === false
+        ? false
+        : {
+            level: config.LOG_LEVEL,
+            // Defence in depth: never log secrets even if someone logs a request object.
+            redact: {
+              paths: ['req.headers.authorization', 'req.headers.cookie', 'res.headers["set-cookie"]', '*.password', '*.pass', '*.credentials', 'credentials', 'password'],
+              censor: '[redacted]',
+            },
+          },
+  });
+
+  const db = opts.db ?? createPool(config.DATABASE_URL);
+  await migrate(db);
+
+  const policy = new NetworkPolicy({
+    allowedCidrs: config.DEVICE_ALLOWED_CIDRS,
+    deniedCidrs: config.DEVICE_DENIED_CIDRS,
+    allowHostnames: false,
+    deniedPorts: config.DEVICE_DENIED_PORTS,
+  });
+  const proxy = new RtspReplayProxy({
+    listenHost: config.RTSP_PROXY_LISTEN_HOST,
+    listenPort: config.RTSP_PROXY_PORT,
+    advertiseHost: config.RTSP_PROXY_ADVERTISE_HOST,
+    policy,
+    ...(config.RTSP_PROXY_ALLOWED_CLIENTS.length && { allowedClients: config.RTSP_PROXY_ALLOWED_CLIENTS }),
+  });
+  await proxy.start();
+  proxy.on('error', (sessionId, err) => app.log.warn({ sessionId, err: err.message }, 'rtsp proxy session error'));
+
+  const runtime = new DeviceRuntime({
+    policy,
+    proxy,
+    log: (level, msg, data) => app.log[level]({ ...data }, msg),
+  });
+
+  const edge = new EdgeHub(db, app.log);
+  const localGateway = opts.localGateway ?? runtime;
+  const gateways: GatewayResolver = {
+    async forSite(siteId) {
+      return (await edge.siteMode(siteId)) === 'edge' ? edge.gatewayFor(siteId) : localGateway;
+    },
+  };
+
+  const cipher = new CredentialCipher(config.CREDENTIAL_ENCRYPTION_KEY, config.CREDENTIAL_ENCRYPTION_KEY_PREVIOUS);
+  const mediamtx =
+    opts.mediamtx ??
+    new MediaMtxClient({
+      apiUrl: config.MEDIAMTX_API_URL,
+      webrtcUrl: config.MEDIAMTX_WEBRTC_URL,
+      hlsUrl: config.MEDIAMTX_HLS_URL,
+      user: config.MEDIAMTX_API_USER,
+      pass: config.MEDIAMTX_API_PASS,
+    });
+  const devices = new DeviceService(db, cipher, gateways, config.DEVICE_TIMEOUT_MS);
+  const streams = new StreamManager({ db, devices, gateways, mediamtx, log: app.log });
+  const playback = new PlaybackManager({ devices, gateways, mediamtx, log: app.log });
+  const auth = new AuthService(db, config.SESSION_TTL_HOURS * 3600_000);
+
+  const ctx: AppContext = {
+    config,
+    db,
+    log: app.log,
+    cipher,
+    policy,
+    auth,
+    permissions: new PermissionService(db),
+    gateways,
+    devices,
+    mediamtx,
+    streams,
+    playback,
+    edge,
+  };
+
+  const bootstrap = await auth.ensureBootstrapAdmin(config.BOOTSTRAP_ADMIN_USERNAME, config.BOOTSTRAP_ADMIN_PASSWORD);
+  if (bootstrap === 'created') app.log.warn('bootstrap admin user created from environment; change its password');
+  if (bootstrap === 'skipped') app.log.warn('no users exist; set BOOTSTRAP_ADMIN_USERNAME/PASSWORD or run `npm run create-user`');
+
+  await app.register(cookie);
+  await app.register(rateLimit, { max: 600, timeWindow: '1 minute' });
+  await app.register(websocket, { options: { maxPayload: 4 * 1024 * 1024 } });
+
+  app.decorateRequest('user', null);
+  app.addHook('onRequest', async (req, reply) => {
+    const token = req.cookies[SESSION_COOKIE];
+    const session = token ? await auth.resolveSession(token) : null;
+    req.user = session?.user ?? null;
+    if (token && session?.renewedUntil) {
+      reply.setCookie(SESSION_COOKIE, token, { httpOnly: true, sameSite: 'strict', secure: config.COOKIE_SECURE, path: '/', expires: session.renewedUntil });
+    }
+  });
+
+  // CSRF defence on top of SameSite=Strict: reject cross-origin state-changing requests.
+  app.addHook('onRequest', async (req, reply) => {
+    if (!MUTATING.has(req.method) || !req.url.startsWith('/api/')) return;
+    const origin = req.headers.origin;
+    if (!origin) return; // non-browser clients
+    const allowed = config.ALLOWED_ORIGINS.length ? config.ALLOWED_ORIGINS.includes(origin) : (() => {
+      try {
+        return new URL(origin).host === req.headers.host;
+      } catch {
+        return false;
+      }
+    })();
+    if (!allowed) return reply.code(403).send({ error: { code: 'BAD_ORIGIN', message: 'cross-origin request refused' } });
+  });
+
+  app.addHook('onSend', async (_req, reply, payload) => {
+    reply.header('X-Content-Type-Options', 'nosniff');
+    reply.header('Referrer-Policy', 'no-referrer');
+    reply.header('X-Frame-Options', 'DENY');
+    return payload;
+  });
+
+  app.setErrorHandler((err, req, reply) => {
+    let e: HttpError | null = null;
+    if (err instanceof HttpError) e = err;
+    else if (err instanceof DeviceError) e = deviceErrorToHttp(err);
+    else if ((err as { statusCode?: number }).statusCode && (err as { statusCode: number }).statusCode < 500) {
+      const status = (err as { statusCode: number }).statusCode;
+      e = new HttpError(status, status === 429 ? 'RATE_LIMITED' : 'BAD_REQUEST', (err as Error).message);
+    }
+    if (!e) {
+      req.log.error({ err }, 'unhandled error');
+      return reply.code(500).send({ error: { code: 'INTERNAL', message: 'internal server error' } });
+    }
+    if (e.statusCode >= 500) req.log.warn({ code: e.code, msg: e.message }, 'request failed');
+    return reply.code(e.statusCode).send({ error: { code: e.code, message: e.message, ...(e.details !== undefined && { details: e.details }) } });
+  });
+
+  const whep = new WhepRegistry();
+  await authRoutes(app, ctx);
+  await discoveryRoutes(app, ctx);
+  await deviceRoutes(app, ctx);
+  await mediaRoutes(app, ctx, whep);
+  await playbackRoutes(app, ctx, whep);
+  await edgeRoutes(app, ctx);
+  await systemRoutes(app, ctx, proxy);
+
+  // Production: serve the built SPA from the same origin.
+  if (config.WEB_DIST_DIR && existsSync(config.WEB_DIST_DIR)) {
+    await app.register(fastifyStatic, { root: path.resolve(config.WEB_DIST_DIR), wildcard: true, index: ['index.html'] });
+    app.setNotFoundHandler((req, reply) => {
+      if (req.url.startsWith('/api/')) return reply.code(404).send({ error: { code: 'NOT_FOUND', message: 'route not found' } });
+      return reply.sendFile('index.html');
+    });
+  }
+
+  const health = new HealthMonitor({ devices, gateways, log: app.log, intervalMs: config.HEALTH_CHECK_INTERVAL_SEC * 1000 });
+  ctx.health = health;
+  if (!opts.disableHealthMonitor) health.start();
+
+  const purge = setInterval(() => void auth.purgeExpiredSessions().catch(() => undefined), 3600_000);
+  purge.unref();
+
+  return {
+    app,
+    ctx,
+    proxy,
+    runtime,
+    async close() {
+      clearInterval(purge);
+      health.stop();
+      await app.close();
+      await playback.close();
+      await runtime.close();
+      await proxy.stop();
+      if (!opts.db) await db.end();
+    },
+  };
+}
