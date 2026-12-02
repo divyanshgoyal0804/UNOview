@@ -1,0 +1,94 @@
+import type { ReactNode } from 'react';
+
+/** Inline stroke icons (no icon dependency, works offline). 24px grid, 1.7 stroke. */
+const paths: Record<string, ReactNode> = {
+  overview: <path d="M4 13h6V4H4zM14 20h6v-9h-6zM14 4v4h6V4zM4 20h6v-3H4z" />,
+  live: (
+    <>
+      <rect x="3" y="5" width="18" height="14" rx="3" />
+      <circle cx="12" cy="12" r="3" />
+    </>
+  ),
+  playback: (
+    <>
+      <path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1" />
+      <path d="M3 4v4.5h4.5" />
+      <path d="M12 8v4.2l2.8 1.8" />
+    </>
+  ),
+  bell: <path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 21a2 2 0 0 0 4 0" />,
+  more: (
+    <>
+      <circle cx="5.5" cy="12" r="1.2" fill="currentColor" />
+      <circle cx="12" cy="12" r="1.2" fill="currentColor" />
+      <circle cx="18.5" cy="12" r="1.2" fill="currentColor" />
+    </>
+  ),
+  devices: (
+    <>
+      <rect x="3" y="4" width="18" height="6" rx="1.8" />
+      <rect x="3" y="14" width="18" height="6" rx="1.8" />
+      <path d="M7 7h.01M7 17h.01" />
+    </>
+  ),
+  discovery: (
+    <>
+      <circle cx="11" cy="11" r="6.5" />
+      <path d="M20.5 20.5l-4.9-4.9" />
+    </>
+  ),
+  settings: (
+    <>
+      <path d="M4 7h9M17 7h3M4 17h3M11 17h9" />
+      <circle cx="15" cy="7" r="2" />
+      <circle cx="9" cy="17" r="2" />
+    </>
+  ),
+  logout: <path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M10 8l-4 4 4 4M6 12h10" />,
+  expand: <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />,
+  collapse: <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />,
+  chevronUp: <path d="M6 15l6-6 6 6" />,
+  chevronDown: <path d="M6 9l6 6 6-6" />,
+  chevronLeft: <path d="M15 6l-6 6 6 6" />,
+  chevronRight: <path d="M9 6l6 6-6 6" />,
+  ptz: (
+    <>
+      <circle cx="12" cy="12" r="3" />
+      <path d="M12 3v3M12 18v3M3 12h3M18 12h3M7 7l-1.5-1.5M17 7l1.5-1.5M7 17l-1.5 1.5M17 17l1.5 1.5" />
+    </>
+  ),
+  plus: <path d="M12 5v14M5 12h14" />,
+  minus: <path d="M5 12h14" />,
+  play: <path d="M7 5l12 7-12 7z" fill="currentColor" />,
+  pause: <path d="M8 5v14M16 5v14" strokeWidth="2.6" />,
+  x: <path d="M6 6l12 12M18 6L6 18" />,
+  rewind: <path d="M11 7l-6 5 6 5zM19 7l-6 5 6 5z" />,
+  forward: <path d="M13 7l6 5-6 5zM5 7l6 5-6 5z" />,
+  retry: <path d="M20 12a8 8 0 1 1-2.5-5.8M20 4v5h-5" />,
+  image: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="3" />
+      <path d="M3 16l5-5 4 4 3-3 6 6" />
+    </>
+  ),
+  check: <path d="M5 12.5l4.5 4.5L19 7.5" />,
+};
+
+export function Icon({ name, className = 'size-5' }: { name: string; className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" className={`shrink-0 ${className}`} aria-hidden>
+      {paths[name]}
+    </svg>
+  );
+}
+
+/** UNOview mark: a "U" whose counter is a lens. */
+export function Logo({ className = 'size-8' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 64 64" className={className} aria-hidden>
+      <rect width="64" height="64" rx="15" fill="#8e9dff" />
+      <path d="M19 15v19a13 13 0 0 0 26 0V15" fill="none" stroke="#0c1033" strokeWidth="7" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="32" cy="30" r="4.6" fill="#0c1033" />
+    </svg>
+  );
+}

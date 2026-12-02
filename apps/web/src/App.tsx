@@ -2,6 +2,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router';
 import { Shell } from './components/Shell';
 import { Loading } from './components/ui';
 import { AuthProvider, useAuth } from './lib/auth';
+import { AlertsPage } from './pages/Alerts';
 import { CameraDetailPage } from './pages/CameraDetail';
 import { DeviceDetailPage, DevicesPage } from './pages/Devices';
 import { DiscoveryPage } from './pages/Discovery';
@@ -22,6 +23,7 @@ function Routed() {
         <Route index element={<OverviewPage />} />
         <Route path="live" element={<LivePage />} />
         <Route path="playback" element={<PlaybackPage />} />
+        <Route path="alerts" element={<AlertsPage />} />
         <Route path="cameras/:id" element={<CameraDetailPage />} />
         {admin && (
           <>

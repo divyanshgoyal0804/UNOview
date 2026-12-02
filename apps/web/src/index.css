@@ -1,24 +1,46 @@
 @import 'tailwindcss';
-@import '@fontsource/ibm-plex-sans/400.css';
-@import '@fontsource/ibm-plex-sans/500.css';
-@import '@fontsource/ibm-plex-sans/600.css';
+@import '@fontsource-variable/geist/wght.css';
 
+/*
+ * UNOview design tokens. See apps/web/DESIGN.md.
+ * Dark by default: CCTV is watched at night and on wall displays.
+ * Neutrals carry a faint cool tint (hue ~255); every saturated colour is reserved for state.
+ */
 @theme {
-  --font-sans: 'IBM Plex Sans', system-ui, sans-serif;
+  --font-sans: 'Geist Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
 
-  --color-canvas: #14181d;
-  --color-panel: #1b2027;
-  --color-raised: #232a33;
-  --color-line: #2e3640;
-  --color-line-strong: #3d4753;
-  --color-ink: #dce1e7;
-  --color-muted: #8a94a1;
-  --color-faint: #5f6977;
-  --color-accent: #79b4f2;
-  --color-accent-ink: #0e2238;
-  --color-live: #3fb27f;
-  --color-rec: #e5484d;
-  --color-warn: #e8a33d;
+  /* Surfaces, darkest to lightest. Video sits on black, UI chrome on canvas/panel. */
+  --color-canvas: #0d0f12;
+  --color-panel: #14171b;
+  --color-raised: #1c2025;
+  --color-hover: #242930;
+  --color-line: #292e35;
+  --color-line-strong: #3b414a;
+
+  /* Text. muted passes AA on every surface; faint is for tertiary hints only. */
+  --color-ink: #eef0f3;
+  --color-muted: #a5adb8;
+  --color-faint: #7d8693;
+
+  /* Interaction accent: periwinkle, deliberately outside the status hues. */
+  --color-accent: #8e9dff;
+  --color-accent-strong: #aab5ff;
+  --color-accent-ink: #0c1033;
+
+  /* Status. Always paired with an icon shape and a text label, never colour alone. */
+  --color-live: #46d28a;
+  --color-rec: #ff5a5f;
+  --color-off: #ff9566;
+  --color-warn: #ffc24b;
+  --color-alert: #ff4778;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+
+  --shadow-pop: 0 12px 40px -8px rgb(0 0 0 / 0.6), 0 0 0 1px rgb(255 255 255 / 0.05);
+
+  --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
 }
 
 html,
@@ -27,22 +49,74 @@ body,
   height: 100%;
 }
 
+html {
+  color-scheme: dark;
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+
 body {
   background: var(--color-canvas);
   color: var(--color-ink);
   font-family: var(--font-sans);
-  font-size: 14px;
-  line-height: 1.45;
+  font-size: 15px;
+  line-height: 1.5;
+  font-feature-settings: 'tnum' 0;
   -webkit-font-smoothing: antialiased;
+  overscroll-behavior-y: none;
 }
 
+@media (min-width: 640px) {
+  body {
+    font-size: 14px;
+    line-height: 1.45;
+  }
+}
+
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}
+
+p {
+  text-wrap: pretty;
+}
+
+/* Times, durations, addresses: digits line up and do not jitter while counting. */
 .tabular {
   font-variant-numeric: tabular-nums;
 }
 
-:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
+/* In the base layer so a component can opt out (inputs draw their own focus ring). */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+}
+
+::selection {
+  background: color-mix(in oklab, var(--color-accent) 40%, transparent);
+}
+
+input[type='checkbox'],
+input[type='range'] {
+  accent-color: var(--color-accent);
+}
+
+/* Native select with our own chevron so it matches inputs on every platform. */
+select {
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23a5adb8' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 8l5 5 5-5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.6rem center;
+  background-size: 1rem;
+  padding-right: 2rem;
+}
+
+input[type='date'] {
+  color-scheme: dark;
 }
 
 /* On-screen display text over video: readable on any frame. */
@@ -52,11 +126,55 @@ body {
     0 0 8px rgb(0 0 0 / 0.6);
 }
 
+/* Chip that floats over video. Opaque enough to read on a white wall, blurred where supported. */
+.osd-chip {
+  background: rgb(8 10 13 / 0.72);
+  backdrop-filter: blur(6px);
+  border-radius: var(--radius-sm);
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+.scroll-thin {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line-strong) transparent;
+}
+
+@keyframes rec-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+.rec-pulse {
+  animation: rec-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes sheet-in {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+.sheet-in {
+  animation: sheet-in 0.22s var(--ease-out-quart);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
 }

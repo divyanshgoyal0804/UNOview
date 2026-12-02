@@ -1,59 +1,135 @@
 import { useEffect, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react';
 import { ApiError } from '../lib/api';
+import { Icon } from './icons';
 
 type Variant = 'primary' | 'secondary' | 'ghost' | 'danger';
 
 const VARIANTS: Record<Variant, string> = {
-  primary: 'bg-accent text-accent-ink hover:bg-[#93c4f5] disabled:bg-raised disabled:text-faint',
-  secondary: 'bg-raised text-ink border border-line hover:border-line-strong disabled:text-faint',
-  ghost: 'text-muted hover:text-ink hover:bg-raised',
+  primary: 'bg-accent text-accent-ink font-semibold hover:bg-accent-strong active:bg-accent disabled:bg-raised disabled:text-faint',
+  secondary: 'bg-raised text-ink border border-line hover:bg-hover hover:border-line-strong disabled:text-faint disabled:hover:bg-raised',
+  ghost: 'text-muted hover:text-ink hover:bg-raised disabled:text-faint disabled:hover:bg-transparent',
   danger: 'bg-transparent text-rec border border-rec/40 hover:bg-rec/10',
 };
 
+/** 44px tall on touch screens, 36px with a mouse. */
+export const BUTTON_BASE =
+  'inline-flex h-11 select-none items-center justify-center gap-2 rounded-md px-4 text-sm font-medium whitespace-nowrap transition-colors disabled:cursor-not-allowed sm:h-9 sm:px-3';
+
 export function Button({ variant = 'secondary', className = '', busy, children, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; busy?: boolean }) {
   return (
-    <button
-      {...rest}
-      disabled={rest.disabled || busy}
-      className={`inline-flex h-8 items-center gap-2 rounded px-3 text-[13px] font-medium transition-colors disabled:cursor-not-allowed ${VARIANTS[variant]} ${className}`}
-    >
-      {busy && <span className="size-3 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden />}
+    <button {...rest} disabled={rest.disabled || busy} className={`${BUTTON_BASE} ${VARIANTS[variant]} ${className}`}>
+      {busy && <span className="size-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden />}
       {children}
     </button>
   );
 }
 
+/** Link styled as a text button (navigation, not an action). */
+export const linkCls = 'inline-flex min-h-11 items-center rounded-sm text-sm font-medium text-accent hover:text-accent-strong hover:underline sm:min-h-0';
+
 export function Field({ label, hint, error, children }: { label: string; hint?: string; error?: string | undefined; children: ReactNode }) {
   return (
     <label className="block">
-      <span className="mb-1 block text-[13px] text-muted">{label}</span>
+      <span className="mb-1.5 block text-sm font-medium text-muted">{label}</span>
       {children}
-      {hint && !error && <span className="mt-1 block text-xs text-faint">{hint}</span>}
-      {error && <span className="mt-1 block text-xs text-rec">{error}</span>}
+      {hint && !error && <span className="mt-1.5 block text-xs text-faint">{hint}</span>}
+      {error && <span className="mt-1.5 block text-xs text-rec">{error}</span>}
     </label>
   );
 }
 
-const inputCls = 'h-9 w-full rounded border border-line bg-canvas px-3 text-ink placeholder:text-faint focus:border-accent focus:outline-none';
+/** 16px text on touch screens so iOS does not zoom the page when a field is focused. */
+export const inputCls =
+  'h-11 w-full rounded-md border border-line bg-canvas px-3 text-base text-ink placeholder:text-faint hover:border-line-strong focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30 sm:h-9 sm:text-sm';
 
 export function Input(props: InputHTMLAttributes<HTMLInputElement>) {
   return <input {...props} className={`${inputCls} ${props.className ?? ''}`} />;
 }
 
 export function Select(props: SelectHTMLAttributes<HTMLSelectElement>) {
-  return <select {...props} className={`${inputCls} pr-8 ${props.className ?? ''}`} />;
+  return <select {...props} className={`${inputCls} ${props.className ?? ''}`} />;
 }
 
-export type Tone = 'live' | 'rec' | 'warn' | 'idle' | 'accent';
-const TONES: Record<Tone, string> = { live: 'bg-live', rec: 'bg-rec', warn: 'bg-warn', idle: 'bg-faint', accent: 'bg-accent' };
+/** Compact select used inside toolbars. */
+export const toolbarSelectCls = 'h-11 rounded-md border border-line bg-canvas pl-3 text-sm text-ink hover:border-line-strong focus:border-accent focus:outline-none disabled:text-faint sm:h-8';
 
-export function Dot({ tone, pulse }: { tone: Tone; pulse?: boolean }) {
-  return <span className={`inline-block size-2 shrink-0 rounded-full ${TONES[tone]} ${pulse ? 'animate-pulse' : ''}`} aria-hidden />;
+/** Joined button group with one active option (layout, stream, timeline zoom...). */
+export function Segmented<T extends string | number>({ label, value, options, onChange, className = '' }: { label: string; value: T; options: { value: T; label: string }[]; onChange: (v: T) => void; className?: string }) {
+  return (
+    <div role="radiogroup" aria-label={label} className={`inline-flex rounded-md border border-line bg-canvas p-0.5 ${className}`}>
+      {options.map((o) => (
+        <button
+          key={String(o.value)}
+          role="radio"
+          aria-checked={value === o.value}
+          onClick={() => onChange(o.value)}
+          className={`h-11 min-w-11 flex-1 rounded-[5px] px-3 text-sm whitespace-nowrap tabular transition-colors sm:h-7 sm:min-w-0 sm:text-xs ${value === o.value ? 'bg-hover font-medium text-ink shadow-[inset_0_0_0_1px_var(--color-line-strong)]' : 'text-muted hover:text-ink'}`}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export type Tone = 'live' | 'rec' | 'off' | 'warn' | 'alert' | 'idle' | 'accent';
+const TONE_TEXT: Record<Tone, string> = { live: 'text-live', rec: 'text-rec', off: 'text-off', warn: 'text-warn', alert: 'text-alert', idle: 'text-faint', accent: 'text-accent' };
+
+/** Status glyph. Each tone has its own shape so state never depends on colour alone. */
+export function Dot({ tone, pulse, className = '' }: { tone: Tone; pulse?: boolean; className?: string }) {
+  const common = { viewBox: '0 0 12 12', className: `size-3 shrink-0 ${TONE_TEXT[tone]} ${pulse ? 'animate-pulse' : ''} ${className}`, 'aria-hidden': true } as const;
+  switch (tone) {
+    case 'live':
+      return (
+        <svg {...common}>
+          <circle cx="6" cy="6" r="2.6" fill="currentColor" />
+          <circle cx="6" cy="6" r="5" fill="none" stroke="currentColor" strokeOpacity=".45" />
+        </svg>
+      );
+    case 'rec':
+      return (
+        <svg {...common}>
+          <circle cx="6" cy="6" r="4.5" fill="currentColor" />
+        </svg>
+      );
+    case 'off':
+      return (
+        <svg {...common}>
+          <circle cx="6" cy="6" r="4.6" fill="none" stroke="currentColor" strokeWidth="1.6" />
+          <path d="M2.8 9.2l6.4-6.4" stroke="currentColor" strokeWidth="1.6" />
+        </svg>
+      );
+    case 'warn':
+      return (
+        <svg {...common}>
+          <path d="M6 1.6l5 8.8H1z" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+        </svg>
+      );
+    case 'alert':
+      return (
+        <svg {...common}>
+          <path d="M6 1l5.4 9.6H.6z" fill="currentColor" stroke="currentColor" strokeWidth="1" strokeLinejoin="round" />
+          <path d="M6 4.6v2.6M6 8.6v.1" stroke="#0d0f12" strokeWidth="1.3" strokeLinecap="round" />
+        </svg>
+      );
+    case 'accent':
+      return (
+        <svg {...common}>
+          <circle cx="6" cy="6" r="4.4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeDasharray="14 14" />
+        </svg>
+      );
+    default:
+      return (
+        <svg {...common}>
+          <circle cx="6" cy="6" r="4" fill="none" stroke="currentColor" strokeWidth="1.5" />
+        </svg>
+      );
+  }
 }
 
 export const DEVICE_STATUS: Record<string, { tone: Tone; label: string }> = {
   online: { tone: 'live', label: 'Online' },
-  offline: { tone: 'rec', label: 'Offline' },
+  offline: { tone: 'off', label: 'Offline' },
   auth_failed: { tone: 'warn', label: 'Sign-in rejected' },
   error: { tone: 'warn', label: 'Error' },
   unknown: { tone: 'idle', label: 'Not checked' },
@@ -62,7 +138,7 @@ export const DEVICE_STATUS: Record<string, { tone: Tone; label: string }> = {
 export function StatusLabel({ status }: { status: string }) {
   const s = DEVICE_STATUS[status] ?? DEVICE_STATUS.unknown!;
   return (
-    <span className="inline-flex items-center gap-2 text-[13px]">
+    <span className="inline-flex items-center gap-2 text-sm">
       <Dot tone={s.tone} />
       {s.label}
     </span>
@@ -71,20 +147,23 @@ export function StatusLabel({ status }: { status: string }) {
 
 export function PageHeader({ title, description, actions }: { title: string; description?: string; actions?: ReactNode }) {
   return (
-    <header className="flex flex-wrap items-end justify-between gap-4 border-b border-line px-6 pb-4 pt-6">
-      <div className="max-w-2xl">
-        <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
+    <header className="flex flex-wrap items-end justify-between gap-x-4 gap-y-3 px-4 pb-4 pt-5 sm:px-6 sm:pt-7">
+      <div className="min-w-0 max-w-2xl">
+        <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
         {description && <p className="mt-1 text-muted">{description}</p>}
       </div>
-      {actions && <div className="flex items-center gap-2">{actions}</div>}
+      {actions && <div className="flex flex-wrap items-center gap-x-4 gap-y-2">{actions}</div>}
     </header>
   );
 }
 
-export function Empty({ title, children, action }: { title: string; children?: ReactNode; action?: ReactNode }) {
+export function Empty({ title, children, action, icon = 'image' }: { title: string; children?: ReactNode; action?: ReactNode; icon?: string }) {
   return (
-    <div className="mx-auto max-w-md px-6 py-16 text-center">
-      <h2 className="text-base font-medium">{title}</h2>
+    <div className="mx-auto flex max-w-md flex-col items-center px-6 py-16 text-center">
+      <span className="mb-5 flex size-14 items-center justify-center rounded-lg border border-line bg-panel text-faint">
+        <Icon name={icon} className="size-6" />
+      </span>
+      <h2 className="text-lg font-semibold tracking-tight">{title}</h2>
       {children && <div className="mt-2 text-muted">{children}</div>}
       {action && <div className="mt-5 flex justify-center">{action}</div>}
     </div>
@@ -96,32 +175,45 @@ export function ErrorNote({ error, className = '' }: { error: unknown; className
   const e = error as ApiError | Error;
   const details = e instanceof ApiError ? e.details : undefined;
   return (
-    <div role="alert" className={`rounded border border-rec/40 bg-rec/10 px-3 py-2 text-[13px] text-[#f3b0b2] ${className}`}>
-      {e.message}
-      {details?.length ? (
-        <ul className="mt-1 list-disc pl-5">
-          {details.map((d) => (
-            <li key={d.path + d.message}>
-              {d.path ? `${d.path}: ` : ''}
-              {d.message}
-            </li>
-          ))}
-        </ul>
-      ) : null}
+    <div role="alert" className={`flex gap-2.5 rounded-md border border-rec/40 bg-rec/10 px-3 py-2.5 text-sm text-[#ffc4c6] ${className}`}>
+      <Dot tone="alert" className="mt-1 !text-rec" />
+      <div className="min-w-0">
+        {e.message}
+        {details?.length ? (
+          <ul className="mt-1 list-disc pl-5">
+            {details.map((d) => (
+              <li key={d.path + d.message}>
+                {d.path ? `${d.path}: ` : ''}
+                {d.message}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </div>
     </div>
   );
 }
 
-export function Panel({ title, children, actions, className = '' }: { title?: string; children: ReactNode; actions?: ReactNode; className?: string }) {
+/** Warning callout (amber, with an icon). */
+export function Notice({ children, className = '' }: { children: ReactNode; className?: string }) {
   return (
-    <section className={`rounded-md border border-line bg-panel ${className}`}>
+    <div className={`flex gap-2.5 rounded-md border border-warn/40 bg-warn/10 px-3 py-2.5 text-sm text-[#ffdf9f] ${className}`}>
+      <Dot tone="warn" className="mt-1" />
+      <div className="min-w-0">{children}</div>
+    </div>
+  );
+}
+
+export function Panel({ title, children, actions, className = '', flush = false }: { title?: string; children: ReactNode; actions?: ReactNode; className?: string; flush?: boolean }) {
+  return (
+    <section className={`rounded-lg border border-line bg-panel ${className}`}>
       {title && (
-        <div className="flex items-center justify-between border-b border-line px-4 py-3">
-          <h2 className="text-[13px] font-semibold">{title}</h2>
+        <div className="flex min-h-12 items-center justify-between gap-3 border-b border-line px-4 py-2">
+          <h2 className="text-sm font-semibold">{title}</h2>
           {actions}
         </div>
       )}
-      <div className="p-4">{children}</div>
+      <div className={flush ? '' : 'p-4'}>{children}</div>
     </section>
   );
 }
@@ -155,7 +247,7 @@ export function useData<T>(load: () => Promise<T>, deps: unknown[] = []) {
 
 export function Loading({ label = 'Loading' }: { label?: string }) {
   return (
-    <div className="flex items-center gap-3 px-6 py-10 text-muted" role="status">
+    <div className="flex items-center gap-3 px-4 py-10 text-muted sm:px-6" role="status">
       <span className="size-4 animate-spin rounded-full border-2 border-line-strong border-t-accent" aria-hidden />
       {label}…
     </div>
