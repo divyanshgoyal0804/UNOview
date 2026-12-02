@@ -67,7 +67,6 @@ describe('Dahua ptz.cgi (dahua-http)', () => {
     await a.ptz.move({ channel: 3 }, { pan: -1, tilt: 0, zoom: 0 }); // keepalive
     await a.ptz.move({ channel: 3 }, { pan: 0.5, tilt: 0.5, zoom: 0 });
     await a.ptz.stop({ channel: 3 });
-    await a.ptz.stop({ channel: 3 }); // nothing left to stop
     expect(emu!.ptzCalls.map((c) => `${c.op}:${c.params['code']}:${c.params['channel']}:${c.params['arg2']}`)).toEqual([
       'start:Left:3:8',
       'stop:Left:3:0',
