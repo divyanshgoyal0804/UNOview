@@ -102,6 +102,11 @@ All shared pieces are in `src/components/ui.tsx`, `icons.tsx`, `VideoTile.tsx`, 
 - **VideoTile**: video plus on-screen display. Top left: state chip. Top right: extra badges, transport. Bottom: name and stream details on a scrim; icon controls bottom right (visible on hover/focus, and always on the selected tile on touch screens). Error state shows the reason and a **Retry** button that restarts the player; the remote-site WebRTC-only error has its own heading. Accepts `fullscreenOverlay`, rendered only while the tile is fullscreen.
 - **PtzControls**: 48 px hold-to-move pad, zoom, speed, focus and iris (44 px), presets. **PtzOverlay** wraps it as a collapsed "PTZ" chip bottom left that opens a panel over fullscreen video. Used on the camera page and for the selected tile of a fullscreen wall.
 - **Shell**: sidebar (desktop) or bottom navigation plus a "More" sheet (phone). Alerts is a first-class entry.
+- **SeverityLabel**: glyph plus word for `info` (hollow ring), `warning` (outlined triangle), `critical` (solid triangle). Used on alert cards, toasts and rule rows.
+- **Switch / Chip / CountBadge**: `Switch` is a 44 px touch target around a 40 x 24 track (accent when on; rows also print On/Off). `Chip` is a toggle for multi-select lists and carries a check mark when selected. `CountBadge` is the unread count on the Alerts nav item (neutral ink, never a status colour; the number is the information).
+- **Toasts**: new alerts arrive over the live stream at the top of the screen (top right on desktop). Non-critical ones leave after 9 s; critical ones stay until dismissed and use the `alert` border.
+- **Alert card**: 16:9 snapshot on true black with severity and repeat-count chips over it, title, camera and time, then status text with Acknowledge / Resolve.
+- **GeometryEditor** (rule editor): draws an area (polygon) and a line over a still frame from the camera; 44 px handles, keyboard nudging, direction arrow on the line. Output is normalized 0..1.
 - **Timeline** (Playback): 80 px tall on touch, 64 px with a mouse. Recorded spans in accent, hatched where only the recording span is known, white playhead, hover time readout. Labels thin out on phones.
 
 ## States
@@ -110,7 +115,7 @@ Every interactive element has hover, focus-visible (2 px accent outline, offset 
 
 ## PWA
 
-`public/manifest.webmanifest` (name UNOview, standalone, `start_url /live`, background and theme colour `#0d0f12`). Icons: `public/icon.svg` (source), `icon-maskable.svg` (full-bleed with the mark in the 72 % safe zone), generated PNGs in `public/icons/` (192, 512, maskable 512) and `public/apple-touch-icon.png` (180). Regenerate with `apps/web/scripts/generate-icons.mjs` (needs `puppeteer-core` and a Chrome binary; not a project dependency). No service worker is registered yet.
+`public/manifest.webmanifest` (name UNOview, standalone, `start_url /live`, background and theme colour `#0d0f12`). Icons: `public/icon.svg` (source), `icon-maskable.svg` (full-bleed with the mark in the 72 % safe zone), generated PNGs in `public/icons/` (192, 512, maskable 512) and `public/apple-touch-icon.png` (180). Regenerate with `apps/web/scripts/generate-icons.mjs` (needs `puppeteer-core` and a Chrome binary; not a project dependency). `public/sw.js` is a push-only service worker (no caching, no offline mode), registered after sign-in: it shows alert notifications and focuses/opens `/alerts/<id>` on click.
 
 The mark is a "U" whose counter is a lens, in accent on dark ink.
 

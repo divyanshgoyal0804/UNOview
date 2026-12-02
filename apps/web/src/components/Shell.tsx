@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router';
+import { useAlerts } from '../lib/alerts';
 import { useAuth } from '../lib/auth';
 import { Icon, Logo } from './icons';
+import { Toasts } from './Toasts';
+import { CountBadge } from './ui';
 
 interface NavItem {
   to: string;
@@ -19,8 +22,11 @@ const MAIN: NavItem[] = [
 const ADMIN: NavItem[] = [
   { to: '/devices', label: 'Devices', icon: 'devices' },
   { to: '/discovery', label: 'Discovery', icon: 'discovery' },
+  { to: '/rules', label: 'Alert rules', icon: 'rules' },
   { to: '/settings', label: 'Settings', icon: 'settings' },
 ];
+/** Personal settings, for everyone. */
+const ME: NavItem[] = [{ to: '/notifications', label: 'Notifications', icon: 'phone' }];
 
 export function Shell() {
   const { user, logout } = useAuth();
@@ -35,6 +41,9 @@ export function Shell() {
     return () => window.removeEventListener('keydown', onKey);
   }, [moreOpen]);
 
+  const { unread } = useAlerts();
+  const badgeFor = (i: NavItem) => (i.to === '/alerts' ? unread : 0);
+
   const sidebarLink = (i: NavItem) => (
     <li key={i.to}>
       <NavLink
@@ -45,14 +54,18 @@ export function Shell() {
           `flex h-10 items-center justify-center gap-3 rounded-md px-3 text-sm font-medium lg:justify-start ${isActive ? 'bg-raised text-ink shadow-[inset_2px_0_0_var(--color-accent)]' : 'text-muted hover:bg-raised/60 hover:text-ink'}`
         }
       >
-        <Icon name={i.icon} />
+        <span className="relative">
+          <Icon name={i.icon} />
+          <CountBadge count={badgeFor(i)} className="absolute -right-2.5 -top-2 lg:hidden" />
+        </span>
         <span className="hidden lg:inline">{i.label}</span>
         <span className="sr-only lg:hidden">{i.label}</span>
+        <CountBadge count={badgeFor(i)} className="ml-auto hidden lg:inline-flex" />
       </NavLink>
     </li>
   );
 
-  const moreActive = ['/', ...ADMIN.map((a) => a.to)].some((p) => (p === '/' ? location.pathname === '/' : location.pathname.startsWith(p)));
+  const moreActive = ['/', ...ME.map((a) => a.to), ...ADMIN.map((a) => a.to)].some((p) => (p === '/' ? location.pathname === '/' : location.pathname.startsWith(p)));
   const tabCls = (active: boolean) => `flex h-14 flex-1 flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${active ? 'text-accent' : 'text-muted'}`;
 
   return (
@@ -71,6 +84,7 @@ export function Shell() {
           </>
         )}
         <div className="flex-1" />
+        <ul className="mb-3 flex flex-col gap-1 border-t border-line pt-3">{ME.map(sidebarLink)}</ul>
         <div className="border-t border-line pt-3">
           <div className="hidden px-2 lg:block">
             <div className="truncate text-sm font-medium">{user?.displayName ?? user?.username}</div>
@@ -91,6 +105,7 @@ export function Shell() {
       <main className="min-h-0 min-w-0 flex-1 overflow-auto">
         <Outlet />
       </main>
+      <Toasts />
 
       {/* Phone: bottom navigation */}
       <nav aria-label="Main" className="pb-safe shrink-0 border-t border-line bg-panel sm:hidden">
@@ -101,7 +116,10 @@ export function Shell() {
                 {({ isActive }) => (
                   <>
                     {isActive && <span className="absolute inset-x-5 top-0 h-0.5 rounded-b bg-accent" aria-hidden />}
-                    <Icon name={i.icon} className="size-6" />
+                    <span className="relative">
+                      <Icon name={i.icon} className="size-6" />
+                      <CountBadge count={badgeFor(i)} className="absolute -right-3 -top-1.5" />
+                    </span>
                     {i.label}
                   </>
                 )}
@@ -131,7 +149,7 @@ export function Shell() {
               </div>
             </div>
             <ul className="border-t border-line pt-2">
-              {[MAIN[0]!, ...(admin ? ADMIN : [])].map((i) => (
+              {[MAIN[0]!, ...ME, ...(admin ? ADMIN : [])].map((i) => (
                 <li key={i.to}>
                   <NavLink to={i.to} end={i.end ?? false} className={({ isActive }) => `flex h-12 items-center gap-3 rounded-md px-3 text-base ${isActive ? 'bg-raised text-ink' : 'text-ink'}`}>
                     <Icon name={i.icon} className="size-5 text-muted" />

@@ -31,7 +31,13 @@ export function PlaybackPage() {
   const [params, setParams] = useSearchParams();
   const cams = useData(() => api.cameras(), []);
   const cameraId = params.get('camera') ?? '';
-  const [day, setDay] = useState(() => startOfLocalDay(new Date()));
+  // Deep link from an alert: ?camera=<id>&t=<ISO time> opens that day and starts playing at t.
+  const [linkedStart] = useState<number | null>(() => {
+    const ms = Date.parse(params.get('t') ?? '');
+    return Number.isFinite(ms) ? ms : null;
+  });
+  const pendingStart = useRef<number | null>(linkedStart);
+  const [day, setDay] = useState(() => startOfLocalDay(linkedStart !== null ? new Date(linkedStart) : new Date()));
   const [search, setSearch] = useState<SearchResult | null>(null);
   const [searchError, setSearchError] = useState<unknown>(null);
   const [searching, setSearching] = useState(false);
@@ -117,6 +123,14 @@ export function PlaybackPage() {
     else void act(() => api.startPlayback(camera.id, new Date(ms)));
   };
 
+  useEffect(() => {
+    if (pendingStart.current === null || !camera?.playbackAvailable || !search || searching || pb) return;
+    const at = pendingStart.current;
+    pendingStart.current = null;
+    playAt(at);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search, searching, camera?.playbackAvailable]);
+
   const segments = search?.segments ?? [];
   const firstSegment = segments[0];
 
@@ -135,7 +149,10 @@ export function PlaybackPage() {
       <div className="grid grid-cols-2 items-end gap-3 border-b border-line bg-panel px-3 py-3 sm:flex sm:flex-wrap sm:px-4">
         <label className="col-span-2 sm:col-span-1 sm:min-w-56">
           <span className="mb-1.5 block text-sm font-medium text-muted">Camera</span>
-          <Select value={cameraId} onChange={(e) => setParams(e.target.value ? { camera: e.target.value } : {})}>
+          <Select value={cameraId} onChange={(e) => {
+              pendingStart.current = null;
+              setParams(e.target.value ? { camera: e.target.value } : {});
+            }}>
             <option value="">Choose a camera</option>
             {playable.map((c) => (
               <option key={c.id} value={c.id} disabled={!c.playbackAvailable}>

@@ -71,6 +71,21 @@ const paths: Record<string, ReactNode> = {
       <path d="M3 16l5-5 4 4 3-3 6 6" />
     </>
   ),
+  rules: (
+    <>
+      <path d="M4 7h16M4 12h10M4 17h6" />
+      <circle cx="18" cy="16" r="3" />
+    </>
+  ),
+  phone: (
+    <>
+      <rect x="7" y="3" width="10" height="18" rx="2.5" />
+      <path d="M11 18h2" />
+    </>
+  ),
+  trash: <path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10 11v6M14 11v6" />,
+  edit: <path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4" />,
+  arrowLeft: <path d="M19 12H5M11 6l-6 6 6 6" />,
   check: <path d="M5 12.5l4.5 4.5L19 7.5" />,
 };
 

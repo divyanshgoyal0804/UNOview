@@ -1,13 +1,16 @@
+import type { ReactNode } from 'react';
 import { Link } from 'react-router';
-import { api } from '../lib/api';
+import { api, type AlertSummary } from '../lib/api';
 import { Icon } from '../components/icons';
 import { useAuth } from '../lib/auth';
-import { DEVICE_STATUS, Dot, Empty, ErrorNote, KIND_LABEL, linkCls, Loading, PageHeader, useData, usePoll } from '../components/ui';
+import { useAlerts } from '../lib/alerts';
+import { DEVICE_STATUS, Dot, SeverityLabel, Empty, ErrorNote, KIND_LABEL, linkCls, Loading, PageHeader, useData, usePoll } from '../components/ui';
 
 /** Operational summary: what needs attention first, then everything else. */
 export function OverviewPage() {
   const { user } = useAuth();
   const admin = user?.role === 'admin';
+  const { summary } = useAlerts();
   const cams = useData(() => api.cameras(), []);
   const devices = useData(() => (admin ? api.devices() : Promise.resolve({ devices: [] })), [admin]);
   usePoll(() => (cams.refresh(), devices.refresh()), 30_000);
@@ -31,7 +34,8 @@ export function OverviewPage() {
       ) : (
         <div className="grid grid-cols-[minmax(0,1fr)] gap-6 p-4 sm:p-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
           <section>
-            <h2 className="mb-2 text-base font-semibold">Needs attention</h2>
+            <AlertSummaryStrip summary={summary} />
+            <h2 className="mb-2 mt-7 text-base font-semibold">Needs attention</h2>
             {problems.length ? (
               <ul className="divide-y divide-line rounded-lg border border-line bg-panel">
                 {problems.map((c) => {
@@ -88,6 +92,39 @@ export function OverviewPage() {
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+/** Last 24 hours of incidents, at a glance. Links to the full list. */
+function AlertSummaryStrip({ summary }: { summary: AlertSummary | null }) {
+  if (!summary) return null;
+  const quiet = summary.total === 0;
+  return (
+    <div>
+      <div className="mb-2 flex items-baseline justify-between gap-3">
+        <h2 className="text-base font-semibold">Alerts, last 24 hours</h2>
+        <Link to="/alerts" className={linkCls}>All alerts</Link>
+      </div>
+      {quiet ? (
+        <p className="flex items-center gap-2.5 rounded-lg border border-line bg-panel px-4 py-3 text-muted"><Dot tone="live" />No alerts in the last 24 hours.</p>
+      ) : (
+        <Link to="/alerts" className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-line bg-line sm:grid-cols-4">
+          <Stat label="Total" value={summary.total} />
+          <Stat label="Not resolved" value={summary.unresolved} />
+          <Stat label={<SeverityLabel severity="critical" className="text-xs text-muted" />} value={summary.bySeverity.critical} />
+          <Stat label={<SeverityLabel severity="warning" className="text-xs text-muted" />} value={summary.bySeverity.warning} />
+        </Link>
+      )}
+    </div>
+  );
+}
+
+function Stat({ label, value }: { label: ReactNode; value: number }) {
+  return (
+    <div className="bg-panel px-4 py-3 hover:bg-raised/60">
+      <div className="text-xs text-muted">{label}</div>
+      <div className="mt-0.5 text-2xl font-semibold tracking-tight tabular">{value}</div>
     </div>
   );
 }

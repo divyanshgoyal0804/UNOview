@@ -17,7 +17,7 @@ export const BUTTON_BASE =
 
 export function Button({ variant = 'secondary', className = '', busy, children, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; busy?: boolean }) {
   return (
-    <button {...rest} disabled={rest.disabled || busy} className={`${BUTTON_BASE} ${VARIANTS[variant]} ${className}`}>
+    <button type="button" {...rest} disabled={rest.disabled || busy} className={`${BUTTON_BASE} ${VARIANTS[variant]} ${className}`}>
       {busy && <span className="size-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden />}
       {children}
     </button>
@@ -59,11 +59,12 @@ export function Segmented<T extends string | number>({ label, value, options, on
     <div role="radiogroup" aria-label={label} className={`inline-flex rounded-md border border-line bg-canvas p-0.5 ${className}`}>
       {options.map((o) => (
         <button
+          type="button"
           key={String(o.value)}
           role="radio"
           aria-checked={value === o.value}
           onClick={() => onChange(o.value)}
-          className={`h-11 min-w-11 flex-1 rounded-[5px] px-3 text-sm whitespace-nowrap tabular transition-colors sm:h-7 sm:min-w-0 sm:text-xs ${value === o.value ? 'bg-hover font-medium text-ink shadow-[inset_0_0_0_1px_var(--color-line-strong)]' : 'text-muted hover:text-ink'}`}
+          className={`h-11 min-w-max flex-1 rounded-[5px] px-3 text-sm whitespace-nowrap tabular transition-colors sm:h-7 sm:text-xs ${value === o.value ? 'bg-hover font-medium text-ink shadow-[inset_0_0_0_1px_var(--color-line-strong)]' : 'text-muted hover:text-ink'}`}
         >
           {o.label}
         </button>
@@ -141,6 +142,70 @@ export function StatusLabel({ status }: { status: string }) {
     <span className="inline-flex items-center gap-2 text-sm">
       <Dot tone={s.tone} />
       {s.label}
+    </span>
+  );
+}
+
+export type SeverityName = 'info' | 'warning' | 'critical';
+export const SEVERITY: Record<SeverityName, { tone: Tone; label: string }> = {
+  critical: { tone: 'alert', label: 'Critical' },
+  warning: { tone: 'warn', label: 'Warning' },
+  info: { tone: 'idle', label: 'Info' },
+};
+
+/** Severity glyph and word; never colour alone. */
+export function SeverityLabel({ severity, className = '' }: { severity: SeverityName; className?: string }) {
+  const s = SEVERITY[severity];
+  return (
+    <span className={`inline-flex items-center gap-1.5 text-sm ${className}`}>
+      <Dot tone={s.tone} />
+      {s.label}
+    </span>
+  );
+}
+
+/** On/off switch. The 44px hit area is the button; the visible track is smaller. */
+export function Switch({ checked, onChange, label, disabled }: { checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className="group inline-flex h-11 w-12 shrink-0 items-center justify-center rounded-md disabled:cursor-not-allowed sm:h-8"
+    >
+      <span className={`relative h-6 w-10 rounded-[8px] border transition-colors ${checked ? 'border-accent bg-accent' : 'border-line-strong bg-raised group-hover:bg-hover'} ${disabled ? 'opacity-50' : ''}`}>
+        <span className={`absolute top-0.5 size-4.5 rounded-[5px] transition-all ${checked ? 'left-[calc(100%-1.375rem)] bg-accent-ink' : 'left-0.5 bg-muted'}`} />
+      </span>
+    </button>
+  );
+}
+
+/** Toggle chip for multi-select lists (event kinds, weekdays). The check mark means "selected" without relying on colour. */
+export function Chip({ selected, onClick, children, disabled }: { selected: boolean; onClick: () => void; children: ReactNode; disabled?: boolean }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={selected}
+      disabled={disabled}
+      onClick={onClick}
+      className={`inline-flex h-11 items-center gap-1.5 rounded-md border px-3 text-sm whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:text-faint sm:h-8 ${selected ? 'border-accent/60 bg-accent/15 text-ink' : 'border-line bg-canvas text-muted hover:border-line-strong hover:text-ink'}`}
+    >
+      {selected && <Icon name="check" className="size-4 text-accent" />}
+      {children}
+    </button>
+  );
+}
+
+/** Small count badge for navigation. */
+export function CountBadge({ count, urgent, className = '' }: { count: number; urgent?: boolean; className?: string }) {
+  if (count <= 0) return null;
+  return (
+    <span className={`inline-flex min-w-5 items-center justify-center rounded-[6px] px-1 text-[11px] font-semibold leading-5 tabular ${urgent ? 'bg-alert text-white' : 'bg-ink text-canvas'} ${className}`}>
+      <span aria-hidden>{count > 99 ? '99+' : count}</span>
+      <span className="sr-only">{count} new alerts</span>
     </span>
   );
 }
@@ -258,6 +323,19 @@ export function formatTime(iso: string | null | undefined, withDate = true): str
   if (!iso) return '—';
   const d = new Date(iso);
   return d.toLocaleString(undefined, withDate ? { dateStyle: 'medium', timeStyle: 'medium' } : { timeStyle: 'medium' });
+}
+
+/** "5 min ago", "Today, 14:02" or "3 Dec, 09:15". Full time goes in a title attribute. */
+export function formatWhen(iso: string | null | undefined, now = Date.now()): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  const diff = now - d.getTime();
+  if (diff < 45_000) return 'Just now';
+  if (diff < 3600_000) return `${Math.max(1, Math.round(diff / 60_000))} min ago`;
+  const time = d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+  if (d.toDateString() === new Date(now).toDateString()) return `Today, ${time}`;
+  if (d.toDateString() === new Date(now - 86_400_000).toDateString()) return `Yesterday, ${time}`;
+  return `${d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}, ${time}`;
 }
 
 export function resolution(w?: number | null, h?: number | null): string {
