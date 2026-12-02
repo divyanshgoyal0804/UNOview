@@ -46,6 +46,7 @@ const proxy = new RtspReplayProxy({
   // Analytics reads its own proxy sessions over loopback, so loopback is always an allowed client.
   ...(env.RTSP_PROXY_ALLOWED_CLIENTS.length && { allowedClients: [...new Set([...env.RTSP_PROXY_ALLOWED_CLIENTS, '127.0.0.1', '::1'])] }),
 });
+proxy.on('sessionError', (sessionId: string, err: Error) => log('warn', 'rtsp proxy session error', { sessionId, error: err.message }));
 await proxy.start();
 // Device events go to central through the agent (created below; events before connect are dropped).
 let agent: EdgeAgent | undefined;

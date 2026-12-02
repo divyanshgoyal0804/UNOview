@@ -115,12 +115,19 @@ if (-not (Test-Path $EnvFile)) {
   Write-Host "Using existing $EnvFile"
 }
 
-if (-not (Test-Path (Join-Path $Root 'apps\edge-agent\dist\main.js'))) {
-  Write-Host 'Building the edge agent...'
-  Push-Location $Root
-  npm ci; npm run build -w '@unoview/device-sdk'; npm run build -w '@unoview/edge-agent'
-  Pop-Location
+# Always build, so updated code is picked up after a git pull / new download.
+Push-Location $Root
+if (-not (Test-Path (Join-Path $Root 'node_modules'))) {
+  Write-Host 'Installing dependencies...'
+  npm ci
+  if ($LASTEXITCODE -ne 0) { throw 'npm ci failed' }
 }
+Write-Host 'Building the edge agent...'
+npm run build -w '@unoview/device-sdk'
+if ($LASTEXITCODE -ne 0) { throw 'device-sdk build failed' }
+npm run build -w '@unoview/edge-agent'
+if ($LASTEXITCODE -ne 0) { throw 'edge-agent build failed' }
+Pop-Location
 
 # Load .env.edge into this process (inherited by both children).
 Get-Content $EnvFile | Where-Object { $_ -match '^[A-Za-z_][A-Za-z0-9_]*=' } | ForEach-Object {
@@ -134,7 +141,16 @@ $mtx = Start-Process -FilePath $Bin -ArgumentList (Join-Path $Root 'infra\mediam
 Write-Host "MediaMTX started (pid $($mtx.Id)). Allow the firewall prompt for UDP/TCP 8189. Starting the edge agent..."
 try {
   Push-Location $Root
-  node apps\edge-agent\dist\main.js
+  # Keep the agent running: if it ever exits, start it again after a short pause (Ctrl+C to stop).
+  while ($true) {
+    node apps\edge-agent\dist\main.js
+    Write-Warning "Edge agent exited (code $LASTEXITCODE). Restarting in 5 seconds..."
+    Start-Sleep -Seconds 5
+    if ($mtx.HasExited) {
+      $mtx = Start-Process -FilePath $Bin -ArgumentList (Join-Path $Root 'infra\mediamtx\edge.yml') -PassThru -NoNewWindow
+      Write-Host "MediaMTX restarted (pid $($mtx.Id))."
+    }
+  }
 } finally {
   Pop-Location
   if (-not $mtx.HasExited) { Stop-Process -Id $mtx.Id -Force }

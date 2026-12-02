@@ -96,7 +96,7 @@ export async function buildApp(config: AppConfig, opts: BuildOptions = {}): Prom
     ...(config.RTSP_PROXY_ALLOWED_CLIENTS.length && { allowedClients: config.RTSP_PROXY_ALLOWED_CLIENTS }),
   });
   await proxy.start();
-  proxy.on('error', (sessionId, err) => app.log.warn({ sessionId, err: err.message }, 'rtsp proxy session error'));
+  proxy.on('sessionError', (sessionId: string, err: Error) => app.log.warn({ sessionId, err: err.message }, 'rtsp proxy session error'));
 
   // The event service needs the runtime (local watches) and vice versa: bind late.
   const eventSink: { events?: EventService } = {};

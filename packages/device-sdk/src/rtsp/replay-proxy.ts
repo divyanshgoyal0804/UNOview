@@ -96,7 +96,7 @@ interface Session {
 
 export class RtspReplayProxy extends EventEmitter<{
   play: [ReplaySessionInfo];
-  error: [string, Error];
+  sessionError: [string, Error];
   closed: [string];
 }> {
   private server: net.Server | null = null;
@@ -256,7 +256,9 @@ export class RtspReplayProxy extends EventEmitter<{
   /** @internal */
   _error(session: Session | null, err: Error): void {
     if (session) session.info.lastError = err.message;
-    this.emit('error', session?.info.id ?? 'unknown', err);
+    // Per-session failures are normal (camera drops, client hangs up). Never use the 'error'
+    // event name: an EventEmitter with no 'error' listener throws and would kill the process.
+    this.emit('sessionError', session?.info.id ?? 'unknown', err);
   }
 
   /** @internal */
