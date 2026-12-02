@@ -2,9 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { api, type Camera } from '../lib/api';
 import { useAuth } from '../lib/auth';
-import { Button, Dot, DEVICE_STATUS, Empty, ErrorNote, Loading, useData, usePoll } from '../components/ui';
-import { liveUrls, VideoTile } from '../components/VideoTile';
-import { PtzControls } from '../components/PtzControls';
+import { Icon } from '../components/icons';
+import { Button, Dot, DEVICE_STATUS, Empty, ErrorNote, inputCls, linkCls, Loading, Segmented, toolbarSelectCls, useData, usePoll } from '../components/ui';
+import { liveUrls, tileBtn, VideoTile } from '../components/VideoTile';
+import { PtzControls, PtzOverlay } from '../components/PtzControls';
 
 const LAYOUTS = [
   { n: 1, label: 'Single' },
@@ -29,7 +30,9 @@ function loadSaved(): Saved {
   } catch {
     /* default */
   }
-  return { layout: 4, slots: [], stream: 'auto' };
+  // A phone shows one large picture; a desktop starts with a 2 x 2 wall.
+  const phone = typeof window !== 'undefined' && window.matchMedia('(max-width: 639px)').matches;
+  return { layout: phone ? 1 : 4, slots: [], stream: 'auto' };
 }
 
 export function LivePage() {
@@ -41,6 +44,14 @@ export function LivePage() {
   const [selectedSlot, setSelectedSlot] = useState(0);
   const [filter, setFilter] = useState('');
   const wallRef = useRef<HTMLDivElement>(null);
+  const [wallFullscreen, setWallFullscreen] = useState(false);
+  const [ptzOpen, setPtzOpen] = useState(() => window.matchMedia('(min-width: 1024px)').matches);
+
+  useEffect(() => {
+    const sync = () => setWallFullscreen(document.fullscreenElement === wallRef.current);
+    document.addEventListener('fullscreenchange', sync);
+    return () => document.removeEventListener('fullscreenchange', sync);
+  }, []);
 
   const cameras = data?.cameras.filter((c) => c.enabled) ?? [];
   const byId = useMemo(() => new Map(cameras.map((c) => [c.id, c])), [cameras]);
@@ -84,7 +95,7 @@ export function LivePage() {
       return { ...s, slots };
     });
 
-  const wallFullscreen = () => {
+  const toggleWallFullscreen = () => {
     const el = wallRef.current;
     if (!el) return;
     if (document.fullscreenElement) void document.exitFullscreen();
@@ -92,12 +103,13 @@ export function LivePage() {
   };
 
   if (loading) return <Loading label="Loading cameras" />;
-  if (error) return <div className="p-6"><ErrorNote error={error} /></div>;
+  if (error) return <div className="p-4 sm:p-6"><ErrorNote error={error} /></div>;
   if (!cameras.length) {
     return (
       <Empty
+        icon="live"
         title="No cameras to show"
-        action={user?.role === 'admin' ? <Link to="/discovery" className="text-accent hover:underline">Find devices on the network</Link> : undefined}
+        action={user?.role === 'admin' ? <Link to="/discovery" className={linkCls}>Find devices on the network</Link> : undefined}
       >
         {user?.role === 'admin' ? 'Add a camera or NVR to start monitoring.' : 'Ask an administrator to give you access to cameras.'}
       </Empty>
@@ -105,86 +117,98 @@ export function LivePage() {
   }
 
   const selectedCam = byId.get(saved.slots[selectedSlot] ?? '');
+  const selectedPtz = selectedCam?.ptz && selectedCam.canPtz ? selectedCam : undefined;
   const visible = cameras.filter((c) => !filter || `${c.name} ${c.deviceName}`.toLowerCase().includes(filter.toLowerCase()));
 
   return (
-    <div className="flex h-full min-h-0 flex-col lg:flex-row">
-      <aside className="flex max-h-56 shrink-0 flex-col border-b border-line bg-panel lg:max-h-none lg:w-64 lg:border-r lg:border-b-0">
-        <div className="border-b border-line p-3">
-          <input
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            placeholder="Filter cameras"
-            aria-label="Filter cameras"
-            className="h-8 w-full rounded border border-line bg-canvas px-2 text-[13px] placeholder:text-faint focus:border-accent focus:outline-none"
-          />
-          <p className="mt-2 text-xs text-faint">Pick a tile, then a camera to show in it.</p>
+    <div className="flex min-h-full flex-col lg:h-full lg:flex-row">
+      {/* On a phone the aside dissolves: wall first, then PTZ, then the camera list. */}
+      <aside className="contents lg:flex lg:w-72 lg:shrink-0 lg:flex-col lg:border-r lg:border-line lg:bg-panel">
+        <div className="order-3 flex min-h-0 flex-col border-t border-line bg-panel lg:order-none lg:flex-1 lg:border-t-0">
+          <div className="border-b border-line p-3">
+            <input
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              placeholder="Filter cameras"
+              aria-label="Filter cameras"
+              className={inputCls}
+            />
+            <p className="mt-2 text-xs text-faint">Pick a tile, then a camera to show in it.</p>
+          </div>
+          <ul className="scroll-thin max-h-80 flex-1 overflow-auto py-1 lg:max-h-none">
+            {visible.map((c) => {
+              const shown = saved.slots.includes(c.id);
+              const st = DEVICE_STATUS[c.deviceStatus] ?? DEVICE_STATUS.unknown!;
+              return (
+                <li key={c.id}>
+                  <button
+                    onClick={() => assign(c.id)}
+                    className={`flex min-h-12 w-full items-center gap-3 px-4 py-2 text-left text-sm hover:bg-raised lg:min-h-10 ${shown ? 'text-ink' : 'text-muted'}`}
+                  >
+                    <Dot tone={st.tone} />
+                    <span className="min-w-0 flex-1 truncate">{c.name}</span>
+                    {c.deviceStatus !== 'online' && <span className="text-xs text-faint">{st.label}</span>}
+                    {shown && <span className="rounded-sm bg-accent/15 px-1.5 py-0.5 text-xs font-medium text-accent">On wall</span>}
+                  </button>
+                </li>
+              );
+            })}
+            {!visible.length && <li className="px-4 py-3 text-sm text-faint">No camera matches.</li>}
+          </ul>
         </div>
-        <ul className="flex-1 overflow-auto py-1">
-          {visible.map((c) => {
-            const shown = saved.slots.includes(c.id);
-            const st = DEVICE_STATUS[c.deviceStatus] ?? DEVICE_STATUS.unknown!;
-            return (
-              <li key={c.id}>
-                <button
-                  onClick={() => assign(c.id)}
-                  className={`flex w-full items-center gap-2 px-3 py-2 text-left text-[13px] hover:bg-raised ${shown ? 'text-ink' : 'text-muted'}`}
-                >
-                  <Dot tone={st.tone} />
-                  <span className="min-w-0 flex-1 truncate">{c.name}</span>
-                  {shown && <span className="text-[11px] text-accent">On wall</span>}
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-        {selectedCam?.ptz && selectedCam.canPtz && (
-          <div className="max-h-[28rem] overflow-auto border-t border-line p-3">
-            <h2 className="mb-2 truncate text-[13px] font-semibold">PTZ: {selectedCam.name}</h2>
-            <PtzControls key={selectedCam.id} camera={selectedCam} />
+        {selectedPtz && (
+          <div className="order-2 border-t border-line bg-panel lg:order-none lg:max-h-[55%] lg:overflow-auto">
+            <button
+              type="button"
+              aria-expanded={ptzOpen}
+              onClick={() => setPtzOpen((o) => !o)}
+              className="flex min-h-12 w-full items-center gap-2 px-4 text-left text-sm font-semibold"
+            >
+              <Icon name="ptz" className="size-5 text-muted" />
+              <span className="min-w-0 flex-1 truncate">PTZ: {selectedPtz.name}</span>
+              <Icon name={ptzOpen ? 'chevronUp' : 'chevronDown'} className="size-4 text-muted" />
+            </button>
+            {ptzOpen && (
+              <div className="p-4 pt-1">
+                <PtzControls key={selectedPtz.id} camera={selectedPtz} />
+              </div>
+            )}
           </div>
         )}
       </aside>
 
-      <section className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <div className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-2">
-          <div role="radiogroup" aria-label="Layout" className="flex rounded border border-line">
-            {LAYOUTS.map((l) => (
-              <button
-                key={l.n}
-                role="radio"
-                aria-checked={saved.layout === l.n}
-                onClick={() => {
-                  setSaved((s) => ({ ...s, layout: l.n }));
-                  setSelectedSlot((i) => Math.min(i, l.n - 1));
-                }}
-                className={`h-7 px-3 text-[12px] tabular ${saved.layout === l.n ? 'bg-raised text-ink' : 'text-muted hover:text-ink'}`}
-              >
-                {l.label}
-              </button>
-            ))}
-          </div>
-          <label className="flex items-center gap-2 text-[12px] text-muted">
+      <section className="order-1 flex min-h-0 min-w-0 flex-col lg:order-none lg:flex-1">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-line bg-panel px-3 py-2 sm:px-4">
+          <Segmented
+            label="Layout"
+            value={saved.layout}
+            options={LAYOUTS.map((l) => ({ value: l.n, label: l.label }))}
+            onChange={(n) => {
+              setSaved((s) => ({ ...s, layout: n }));
+              setSelectedSlot((i) => Math.min(i, n - 1));
+            }}
+          />
+          <label className="flex items-center gap-2 text-sm text-muted">
             Stream
-            <select
-              value={saved.stream}
-              onChange={(e) => setSaved((s) => ({ ...s, stream: e.target.value as StreamChoice }))}
-              className="h-7 rounded border border-line bg-canvas px-2 text-ink"
-            >
+            <select value={saved.stream} onChange={(e) => setSaved((s) => ({ ...s, stream: e.target.value as StreamChoice }))} className={toolbarSelectCls}>
               <option value="auto">Automatic</option>
               <option value="main">Main (full quality)</option>
               <option value="sub">Substream (low bandwidth)</option>
             </select>
           </label>
           <div className="flex-1" />
-          <Button variant="ghost" onClick={wallFullscreen}>
+          <Button variant="ghost" onClick={toggleWallFullscreen} className="max-sm:hidden">
+            <Icon name="expand" className="size-4" />
             Fullscreen wall
           </Button>
         </div>
 
-        <div ref={wallRef} className="flex min-h-0 flex-1 items-center bg-black p-[2px] [container-type:size]">
+        <div ref={wallRef} className="group/wall relative flex items-center bg-black p-[2px] lg:min-h-0 lg:flex-1 lg:[container-type:size] [&:fullscreen]:[container-type:size]">
           {/* Largest 16:9 wall that fits both the width and the height of the workspace. */}
-          <div className="mx-auto grid gap-[2px]" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, width: 'min(100cqw, calc(100cqh * 16 / 9))' }}>
+          <div
+            className="mx-auto grid w-full gap-[2px] lg:w-[min(100cqw,calc(100cqh*16/9))] group-[:fullscreen]/wall:w-[min(100cqw,calc(100cqh*16/9))]"
+            style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}
+          >
             {Array.from({ length: saved.layout }, (_, i) => {
               const id = saved.slots[i];
               const cam = id ? byId.get(id) : undefined;
@@ -193,14 +217,16 @@ export function LivePage() {
                   <button
                     key={`empty-${i}`}
                     onClick={() => setSelectedSlot(i)}
-                    className={`flex aspect-video items-center justify-center bg-[#0d1014] text-xs text-faint outline-offset-[-2px] hover:text-muted ${selectedSlot === i ? 'outline-2 outline-accent' : ''}`}
+                    className={`flex aspect-video flex-col items-center justify-center gap-1 bg-[#0a0c0f] text-xs text-faint outline-offset-[-2px] hover:text-muted ${selectedSlot === i ? 'outline-2 outline-accent' : ''}`}
                   >
-                    {selectedSlot === i ? 'Choose a camera from the list' : 'Empty tile'}
+                    <Icon name="plus" className="size-5" />
+                    {selectedSlot === i ? 'Choose a camera' : 'Empty tile'}
                   </button>
                 );
               }
               const stream = streamFor(cam);
               const info = cam.streams.find((s) => s.role === stream);
+              const camPtz = cam.ptz && cam.canPtz;
               return (
                 <VideoTile
                   key={`${i}-${cam.id}-${stream}`}
@@ -209,19 +235,19 @@ export function LivePage() {
                   subtitle={[stream === 'main' ? 'Main' : 'Sub', info?.encoding, info?.width && info.height ? `${info.width}×${info.height}` : null].filter(Boolean).join(', ')}
                   selected={selectedSlot === i}
                   onSelect={() => setSelectedSlot(i)}
+                  fullscreenOverlay={camPtz ? <PtzOverlay camera={cam} /> : undefined}
                   badge={
                     cam.deviceStatus !== 'online' ? (
-                      <span className="rounded-sm bg-rec/80 px-1.5 py-0.5 text-white">{(DEVICE_STATUS[cam.deviceStatus] ?? DEVICE_STATUS.unknown!).label}</span>
+                      <span className="osd-chip inline-flex items-center gap-1.5 px-2 py-1">
+                        <Dot tone={(DEVICE_STATUS[cam.deviceStatus] ?? DEVICE_STATUS.unknown!).tone} />
+                        {(DEVICE_STATUS[cam.deviceStatus] ?? DEVICE_STATUS.unknown!).label}
+                      </span>
                     ) : undefined
                   }
                   controls={
                     <>
-                      <Link
-                        to={`/playback?camera=${cam.id}`}
-                        onClick={(e) => e.stopPropagation()}
-                        className="rounded-sm bg-black/60 px-2 py-1 text-[11px] text-white hover:bg-black/80"
-                      >
-                        Playback
+                      <Link to={`/playback?camera=${cam.id}`} onClick={(e) => e.stopPropagation()} className={tileBtn} aria-label={`Playback ${cam.name}`} title="Playback">
+                        <Icon name="playback" className="size-4" />
                       </Link>
                       <button
                         type="button"
@@ -229,9 +255,11 @@ export function LivePage() {
                           e.stopPropagation();
                           clearSlot(i);
                         }}
-                        className="rounded-sm bg-black/60 px-2 py-1 text-[11px] text-white hover:bg-black/80"
+                        className={tileBtn}
+                        aria-label={`Remove ${cam.name} from the wall`}
+                        title="Remove from wall"
                       >
-                        Remove
+                        <Icon name="x" className="size-4" />
                       </button>
                     </>
                   }
@@ -239,6 +267,7 @@ export function LivePage() {
               );
             })}
           </div>
+          {wallFullscreen && selectedPtz && <PtzOverlay key={selectedPtz.id} camera={selectedPtz} />}
         </div>
       </section>
     </div>

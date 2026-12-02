@@ -1,27 +1,30 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { api, type Camera } from '../lib/api';
-import { Button, ErrorNote } from './ui';
+import { Icon } from './icons';
+import { Button, ErrorNote, inputCls } from './ui';
 
 /** While a control is held, the move is re-sent this often (the server stops the camera ~1.5 s after the last one). */
 const KEEPALIVE_MS = 500;
 
 type Vec = { pan: number; tilt: number; zoom: number };
 
-const PAD: { label: string; aria: string; pan: number; tilt: number }[] = [
-  { label: '↖', aria: 'Up left', pan: -1, tilt: 1 },
-  { label: '↑', aria: 'Up', pan: 0, tilt: 1 },
-  { label: '↗', aria: 'Up right', pan: 1, tilt: 1 },
-  { label: '←', aria: 'Left', pan: -1, tilt: 0 },
-  { label: '', aria: '', pan: 0, tilt: 0 },
-  { label: '→', aria: 'Right', pan: 1, tilt: 0 },
-  { label: '↙', aria: 'Down left', pan: -1, tilt: -1 },
-  { label: '↓', aria: 'Down', pan: 0, tilt: -1 },
-  { label: '↘', aria: 'Down right', pan: 1, tilt: -1 },
+/** `deg` rotates an up-arrow glyph. */
+const PAD: { deg: number; aria: string; pan: number; tilt: number }[] = [
+  { deg: -45, aria: 'Up left', pan: -1, tilt: 1 },
+  { deg: 0, aria: 'Up', pan: 0, tilt: 1 },
+  { deg: 45, aria: 'Up right', pan: 1, tilt: 1 },
+  { deg: -90, aria: 'Left', pan: -1, tilt: 0 },
+  { deg: 0, aria: '', pan: 0, tilt: 0 },
+  { deg: 90, aria: 'Right', pan: 1, tilt: 0 },
+  { deg: -135, aria: 'Down left', pan: -1, tilt: -1 },
+  { deg: 180, aria: 'Down', pan: 0, tilt: -1 },
+  { deg: 135, aria: 'Down right', pan: 1, tilt: -1 },
 ];
 
 const KEYS: Record<string, [number, number]> = { ArrowUp: [0, 1], ArrowDown: [0, -1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
 
-const holdBtn = 'flex size-10 select-none items-center justify-center rounded border border-line bg-raised text-ink touch-none hover:border-line-strong active:bg-accent active:text-accent-ink';
+/** 48px: comfortably above the 44px touch minimum. Press-and-hold, so they must not scroll or select. */
+const holdBtn = 'flex size-12 select-none items-center justify-center rounded-md border border-line bg-raised text-ink touch-none transition-colors hover:border-line-strong hover:bg-hover active:border-accent active:bg-accent active:text-accent-ink';
 
 /** PTZ pad: press-and-hold arrows, zoom, speed, focus/iris and presets. Only mount for cameras with `ptz && canPtz`. */
 export function PtzControls({ camera }: { camera: Camera }) {
@@ -115,34 +118,43 @@ export function PtzControls({ camera }: { camera: Camera }) {
   const run = (fn: () => Promise<unknown>, after?: () => void) => fn().then(() => after?.(), (e) => setError(e));
 
   return (
-    <div className="space-y-4" tabIndex={0} onKeyDown={onKeyDown} onKeyUp={onKeyUp} onBlur={release} aria-label="PTZ controls (arrow keys move the camera)">
-      <div className="flex items-start gap-4">
-        <div className="grid grid-cols-3 gap-1" role="group" aria-label="Direction">
+    <div className="space-y-5" tabIndex={0} onKeyDown={onKeyDown} onKeyUp={onKeyUp} onBlur={release} aria-label="PTZ controls (arrow keys move the camera)">
+      <div className="flex items-center justify-center gap-6">
+        <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Direction">
           {PAD.map((b, i) =>
             b.aria ? (
               <button key={i} type="button" aria-label={b.aria} className={holdBtn} {...press(() => move(b.pan, b.tilt, 0))}>
-                {b.label}
+                <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ transform: `rotate(${b.deg}deg)` }} aria-hidden>
+                  <path d="M12 19V5M5.5 11.5L12 5l6.5 6.5" />
+                </svg>
               </button>
             ) : (
-              <span key={i} />
+              <span key={i} className="flex size-12 items-center justify-center" aria-hidden>
+                <span className="size-2 rounded-full bg-line-strong" />
+              </span>
             ),
           )}
         </div>
-        <div className="flex flex-col gap-1" role="group" aria-label="Zoom">
-          <button type="button" aria-label="Zoom in" className={holdBtn} {...press(() => move(0, 0, 1))}>+</button>
-          <button type="button" aria-label="Zoom out" className={holdBtn} {...press(() => move(0, 0, -1))}>−</button>
+        <div className="flex flex-col gap-1.5" role="group" aria-label="Zoom">
+          <button type="button" aria-label="Zoom in" className={holdBtn} {...press(() => move(0, 0, 1))}>
+            <Icon name="plus" />
+          </button>
+          <span className="text-center text-xs text-faint" aria-hidden>Zoom</span>
+          <button type="button" aria-label="Zoom out" className={holdBtn} {...press(() => move(0, 0, -1))}>
+            <Icon name="minus" />
+          </button>
         </div>
       </div>
 
-      <label className="flex items-center gap-3 text-[13px] text-muted">
+      <label className="flex min-h-11 items-center gap-3 text-sm text-muted">
         Speed
-        <input type="range" min={1} max={8} value={speed} onChange={(e) => setSpeed(Number(e.target.value))} className="flex-1 accent-[#79b4f2]" aria-label="PTZ speed" />
-        <span className="tabular w-4 text-ink">{speed}</span>
+        <input type="range" min={1} max={8} value={speed} onChange={(e) => setSpeed(Number(e.target.value))} className="h-11 flex-1" aria-label="PTZ speed" />
+        <span className="tabular w-4 text-right text-ink">{speed}</span>
       </label>
 
-      <div className="flex flex-wrap gap-1 text-[12px]" role="group" aria-label="Focus and iris">
+      <div className="grid grid-cols-2 gap-1.5 text-sm" role="group" aria-label="Focus and iris">
         {([['focus', 'near', 'Focus near'], ['focus', 'far', 'Focus far'], ['iris', 'open', 'Iris open'], ['iris', 'close', 'Iris close']] as const).map(([k, d, label]) => (
-          <button key={label} type="button" className="h-7 select-none touch-none rounded border border-line bg-raised px-2 text-muted hover:text-ink active:bg-accent active:text-accent-ink" {...press(() => lens(k, d))}>
+          <button key={label} type="button" className="h-11 select-none touch-none rounded-md border border-line bg-raised px-2 text-muted transition-colors hover:bg-hover hover:text-ink active:border-accent active:bg-accent active:text-accent-ink" {...press(() => lens(k, d))}>
             {label}
           </button>
         ))}
@@ -151,14 +163,14 @@ export function PtzControls({ camera }: { camera: Camera }) {
       <ErrorNote error={error} />
 
       <div>
-        <h3 className="mb-1 text-[13px] font-semibold">Presets</h3>
+        <h3 className="mb-1.5 text-sm font-semibold">Presets</h3>
         <ErrorNote error={presetsError} className="mb-2" />
-        {presets && presets.length === 0 && <p className="text-xs text-faint">No presets saved.</p>}
-        <ul className="max-h-40 space-y-1 overflow-auto text-[13px]">
+        {presets && presets.length === 0 && <p className="text-sm text-faint">No presets saved yet.</p>}
+        <ul className="scroll-thin max-h-44 divide-y divide-line overflow-auto text-sm">
           {presets?.map((p) => (
-            <li key={p.token} className="flex items-center gap-2">
+            <li key={p.token} className="flex items-center gap-1">
               <span className="min-w-0 flex-1 truncate">{p.name}</span>
-              <Button variant="ghost" onClick={() => void run(() => api.ptzGoto(id, p.token))}>Go</Button>
+              <Button variant="secondary" onClick={() => void run(() => api.ptzGoto(id, p.token))}>Go</Button>
               <Button
                 variant="ghost"
                 onClick={() => {
@@ -187,11 +199,40 @@ export function PtzControls({ camera }: { camera: Camera }) {
             maxLength={64}
             placeholder="Save current view as…"
             aria-label="New preset name"
-            className="h-8 min-w-0 flex-1 rounded border border-line bg-canvas px-2 text-[13px] placeholder:text-faint focus:border-accent focus:outline-none"
+            className={`${inputCls} min-w-0 flex-1`}
           />
           <Button type="submit">Save</Button>
         </form>
       </div>
+    </div>
+  );
+}
+
+/**
+ * PTZ on top of fullscreen video: a collapsed "PTZ" button that opens the controls.
+ * Render inside the element that is fullscreen, otherwise the browser hides it.
+ */
+export function PtzOverlay({ camera }: { camera: Camera }) {
+  const [open, setOpen] = useState(false);
+  // The tile double-click and click handlers must not fire from inside the overlay.
+  const stop = { onClick: (e: { stopPropagation(): void }) => e.stopPropagation(), onDoubleClick: (e: { stopPropagation(): void }) => e.stopPropagation() };
+  return (
+    <div className="absolute bottom-16 left-3 z-10 flex max-h-[75%] flex-col items-start gap-2" {...stop}>
+      {open && (
+        <div className="scroll-thin w-[19rem] max-w-[calc(100vw-1.5rem)] overflow-auto rounded-lg border border-line-strong bg-panel/95 p-4 shadow-pop backdrop-blur" role="region" aria-label={`PTZ controls for ${camera.name}`}>
+          <PtzControls camera={camera} />
+        </div>
+      )}
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className="osd-chip inline-flex h-11 items-center gap-2 px-3.5 text-sm font-medium text-white hover:bg-black/80"
+      >
+        <Icon name="ptz" className="size-5" />
+        PTZ
+        <Icon name={open ? 'chevronDown' : 'chevronUp'} className="size-4 text-white/70" />
+      </button>
     </div>
   );
 }

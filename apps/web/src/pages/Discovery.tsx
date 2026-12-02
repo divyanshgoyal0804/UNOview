@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { api, type DeviceProtocol, type DiscoveredDevice, type DiscoveryResult } from '../lib/api';
-import { Button, ErrorNote, Field, Input, PageHeader, Panel, Select, useData } from '../components/ui';
+import { Button, ErrorNote, Field, Input, linkCls, Notice, PageHeader, Panel, Select, useData } from '../components/ui';
 
 export function DiscoveryPage() {
   const sites = useData(() => api.sites(), []);
@@ -38,10 +38,10 @@ export function DiscoveryPage() {
           </Button>
         }
       />
-      <div className="space-y-6 p-6">
-        <div className="flex flex-wrap items-end gap-3">
+      <div className="space-y-6 p-4 sm:p-6">
+        <div className="grid items-end gap-3 sm:flex sm:flex-wrap">
           <label className="min-w-48">
-            <span className="mb-1 block text-xs text-muted">Site</span>
+            <span className="mb-1.5 block text-sm font-medium text-muted">Site</span>
             <Select value={siteId} onChange={(e) => setSiteId(e.target.value)}>
               {(sites.data?.sites ?? []).map((s) => (
                 <option key={s.id} value={s.id}>
@@ -52,18 +52,18 @@ export function DiscoveryPage() {
             </Select>
           </label>
           <label>
-            <span className="mb-1 block text-xs text-muted">Listen for</span>
+            <span className="mb-1.5 block text-sm font-medium text-muted">Listen for</span>
             <Select value={timeoutMs} onChange={(e) => setTimeoutMs(Number(e.target.value))}>
               <option value={2000}>2 seconds</option>
               <option value={4000}>4 seconds</option>
               <option value={8000}>8 seconds</option>
             </Select>
           </label>
-          <label className="min-w-56">
-            <span className="mb-1 block text-xs text-muted">Also probe subnet (optional)</span>
+          <label className="sm:min-w-56">
+            <span className="mb-1.5 block text-sm font-medium text-muted">Also probe subnet (optional)</span>
             <Input value={sweep} onChange={(e) => setSweep(e.target.value)} placeholder="192.168.1.0/24" />
           </label>
-          <Button variant="primary" busy={busy} onClick={() => void run()}>
+          <Button variant="primary" busy={busy} onClick={() => void run()} className="max-sm:w-full">
             {busy ? 'Searching' : 'Search network'}
           </Button>
         </div>
@@ -76,17 +76,17 @@ export function DiscoveryPage() {
         {result && (
           <>
             {failedIfaces.length > 0 && (
-              <div className="rounded border border-warn/40 bg-warn/10 px-3 py-2 text-[13px] text-[#f1cd93]">
+              <Notice>
                 {failedIfaces.map((i) => (
                   <div key={i.name}>
                     Could not probe on {i.name} ({i.address}): {i.error}
                     {i.error === 'EHOSTUNREACH' && i.name !== 'unicast' ? '. On macOS, allow Local Network access for the app running the server.' : ''}
                   </div>
                 ))}
-              </div>
+              </Notice>
             )}
             {result.warnings.map((w) => (
-              <p key={w} className="text-[13px] text-warn">{w}</p>
+              <Notice key={w}>{w}</Notice>
             ))}
             <Panel title={`${result.devices.length} ${result.devices.length === 1 ? 'device' : 'devices'} found in ${(result.stats.durationMs / 1000).toFixed(1)} s`}>
               {result.devices.length === 0 ? (
@@ -94,14 +94,32 @@ export function DiscoveryPage() {
                   No ONVIF devices answered. Check that ONVIF is enabled on the device (on CP Plus and Dahua firmware it is often off by default) and that this server is on the same network.
                 </p>
               ) : (
-                <div className="-m-4 overflow-x-auto">
-                  <table className="w-full text-left text-[13px]">
+                <>
+                <ul className="-m-4 divide-y divide-line sm:hidden">
+                  {result.devices.map((d) => (
+                    <li key={d.endpointReference} className="space-y-1 p-4">
+                      <div className="font-medium">{d.scopeInfo.name ?? d.scopeInfo.hardware ?? 'Unnamed device'}</div>
+                      <div className="text-sm text-muted tabular">
+                        {d.xaddrs[0] ? new URL(d.xaddrs[0]).host : 'No usable address'} · {d.scopeInfo.types.some((t) => /recorder|nvr|dvr/i.test(t)) ? 'Recorder' : 'Camera'}
+                      </div>
+                      <div className="pt-2">
+                        {d.registeredDeviceId ? (
+                          <Link to={`/devices/${d.registeredDeviceId}`} className={linkCls}>Already added</Link>
+                        ) : (
+                          <Button disabled={!d.xaddrs.length} onClick={() => setAdding(d)}>Add device</Button>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+                <div className="-m-4 hidden overflow-x-auto sm:block">
+                  <table className="w-full text-left text-sm">
                     <thead className="text-xs text-muted">
                       <tr className="border-b border-line">
-                        <th className="px-4 py-2 font-medium">Device</th>
-                        <th className="px-4 py-2 font-medium">Address</th>
-                        <th className="px-4 py-2 font-medium">Type</th>
-                        <th className="px-4 py-2 font-medium">ONVIF profiles</th>
+                        <th className="px-4 py-2.5 font-medium">Device</th>
+                        <th className="px-4 py-2.5 font-medium">Address</th>
+                        <th className="px-4 py-2.5 font-medium">Type</th>
+                        <th className="px-4 py-2.5 font-medium">ONVIF profiles</th>
                         <th className="px-4 py-2" />
                       </tr>
                     </thead>
@@ -122,7 +140,7 @@ export function DiscoveryPage() {
                             <td className="px-4 py-2.5 text-muted">{d.scopeInfo.profiles.join(', ') || 'Not advertised'}</td>
                             <td className="px-4 py-2.5 text-right">
                               {d.registeredDeviceId ? (
-                                <Link to={`/devices/${d.registeredDeviceId}`} className="text-accent hover:underline">
+                                <Link to={`/devices/${d.registeredDeviceId}`} className={linkCls}>
                                   Already added
                                 </Link>
                               ) : (
@@ -137,6 +155,7 @@ export function DiscoveryPage() {
                     </tbody>
                   </table>
                 </div>
+                </>
               )}
             </Panel>
           </>
@@ -196,11 +215,11 @@ function AddDeviceDialog({ siteId, device, onClose }: { siteId: string; device: 
   };
 
   return (
-    <div className="fixed inset-0 z-20 flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-labelledby="add-title">
-      <form onSubmit={submit} className="max-h-full w-full max-w-lg space-y-4 overflow-auto rounded-md border border-line bg-panel p-5 shadow-2xl">
+    <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/65 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="add-title">
+      <form onSubmit={submit} className="max-h-full w-full max-w-lg space-y-4 overflow-auto rounded-lg border border-line bg-panel p-5 shadow-2xl">
         <div>
-          <h2 id="add-title" className="text-base font-semibold">Add device</h2>
-          <p className="mt-1 text-[13px] text-muted">UNOview signs in to the device, reads its channels and streams, and stores the password encrypted.</p>
+          <h2 id="add-title" className="text-lg font-semibold tracking-tight">Add device</h2>
+          <p className="mt-1 text-sm text-muted">UNOview signs in to the device, reads its channels and streams, and stores the password encrypted.</p>
         </div>
         <Field label="Connect using" hint={PROTOCOL_HELP[protocol]}>
           <Select value={protocol} onChange={(e) => setProtocol(e.target.value as DeviceProtocol)} disabled={Boolean(device)}>

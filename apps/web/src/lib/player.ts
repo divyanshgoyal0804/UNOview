@@ -21,7 +21,7 @@ export interface PlayerOptions {
   maxAttempts?: number;
 }
 
-const REMOTE_ONLY_MESSAGE = 'This camera is at a remote site and streams over WebRTC only. WebRTC could not connect; check your network (UDP may be blocked) or ask your administrator to configure a TURN server.';
+export const REMOTE_ONLY_MESSAGE = 'This camera is at a remote site and streams over WebRTC only. WebRTC could not connect; check your network (UDP may be blocked) or ask your administrator to configure a TURN server.';
 
 class RemoteWebRtcOnlyError extends Error {
   constructor() {

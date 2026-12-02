@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { api } from '../lib/api';
-import { Button, Empty, ErrorNote, Field, formatTime, Input, KIND_LABEL, Loading, PageHeader, Panel, PROTOCOL_LABEL, resolution, StatusLabel, useData, usePoll } from '../components/ui';
+import { Button, Empty, ErrorNote, Field, formatTime, Input, KIND_LABEL, linkCls, Loading, Notice, PageHeader, Panel, PROTOCOL_LABEL, resolution, StatusLabel, useData, usePoll } from '../components/ui';
 
 export function DevicesPage() {
   const { data, error, loading, refresh } = useData(() => api.devices(), []);
@@ -9,26 +9,42 @@ export function DevicesPage() {
   if (loading) return <Loading label="Loading devices" />;
   return (
     <div>
-      <PageHeader title="Devices" description="Cameras and recorders UNOview connects to." actions={<Link to="/discovery" className="text-[13px] text-accent hover:underline">Find devices</Link>} />
-      <div className="p-6">
+      <PageHeader title="Devices" description="Cameras and recorders UNOview connects to." actions={<Link to="/discovery" className={linkCls}>Find devices</Link>} />
+      <div className="p-4 sm:p-6">
         <ErrorNote error={error} />
         {data && !data.devices.length ? (
-          <Empty title="No devices yet" action={<Link to="/discovery" className="text-accent hover:underline">Search the network</Link>}>
+          <Empty icon="devices" title="No devices yet" action={<Link to="/discovery" className={linkCls}>Search the network</Link>}>
             Add an ONVIF camera or NVR to start.
           </Empty>
         ) : (
-          <div className="overflow-x-auto rounded-md border border-line bg-panel">
-            <table className="w-full text-left text-[13px]">
+          <>
+          <ul className="divide-y divide-line rounded-lg border border-line bg-panel md:hidden">
+            {data?.devices.map((d) => (
+              <li key={d.id}>
+                <Link to={`/devices/${d.id}`} className="flex min-h-16 flex-col justify-center gap-0.5 px-4 py-3 active:bg-raised">
+                  <span className="flex items-center justify-between gap-3">
+                    <span className="truncate font-medium">{d.name}</span>
+                    <StatusLabel status={d.status} />
+                  </span>
+                  <span className="truncate text-sm text-muted">
+                    {[KIND_LABEL[d.kind] ?? d.kind, [d.manufacturer, d.model].filter(Boolean).join(' '), d.host].filter(Boolean).join(' · ')}
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+          <div className="hidden overflow-x-auto rounded-lg border border-line bg-panel md:block">
+            <table className="w-full text-left text-sm">
               <thead className="text-xs text-muted">
                 <tr className="border-b border-line">
-                  <th className="px-4 py-2 font-medium">Name</th>
-                  <th className="px-4 py-2 font-medium">Status</th>
-                  <th className="px-4 py-2 font-medium">Type</th>
-                  <th className="px-4 py-2 font-medium">Model</th>
-                  <th className="px-4 py-2 font-medium">Connected via</th>
-                  <th className="px-4 py-2 font-medium">Address</th>
-                  <th className="px-4 py-2 font-medium">Channels</th>
-                  <th className="px-4 py-2 font-medium">Recordings</th>
+                  <th className="px-4 py-2.5 font-medium">Name</th>
+                  <th className="px-4 py-2.5 font-medium">Status</th>
+                  <th className="px-4 py-2.5 font-medium">Type</th>
+                  <th className="px-4 py-2.5 font-medium">Model</th>
+                  <th className="px-4 py-2.5 font-medium">Connected via</th>
+                  <th className="px-4 py-2.5 font-medium">Address</th>
+                  <th className="px-4 py-2.5 font-medium">Channels</th>
+                  <th className="px-4 py-2.5 font-medium">Recordings</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
@@ -49,6 +65,7 @@ export function DevicesPage() {
               </tbody>
             </table>
           </div>
+          </>
         )}
       </div>
     </div>
@@ -82,7 +99,7 @@ export function DeviceDetailPage() {
   };
 
   if (loading && !data) return <Loading label="Loading device" />;
-  if (error || !data) return <div className="p-6"><ErrorNote error={error} /></div>;
+  if (error || !data) return <div className="p-4 sm:p-6"><ErrorNote error={error} /></div>;
   const { device: d, profiles } = data;
   const caps = d.capabilities;
   const cameras = (cams.data?.cameras ?? []).filter((c) => c.deviceId === d.id);
@@ -113,27 +130,27 @@ export function DeviceDetailPage() {
           </>
         }
       />
-      <div className="space-y-6 p-6">
+      <div className="space-y-6 p-4 sm:p-6">
         <ErrorNote error={actionError} />
         {d.status !== 'online' && d.statusMessage && (
-          <div className="rounded border border-warn/40 bg-warn/10 px-3 py-2 text-[13px] text-[#f1cd93]">{d.statusMessage}</div>
+          <Notice>{d.statusMessage}</Notice>
         )}
         {d.status === 'online' && notes.length > 0 && (
-          <ul className="list-disc space-y-0.5 pl-5 text-[13px] text-muted">
+          <ul className="list-disc space-y-0.5 pl-5 text-sm text-muted">
             {notes.map((n) => (
               <li key={n}>{n}</li>
             ))}
           </ul>
         )}
         {Math.abs(skewMin) >= 5 && (
-          <div className="rounded border border-warn/40 bg-warn/10 px-3 py-2 text-[13px] text-[#f1cd93]">
+          <Notice>
             The device clock is {Math.abs(skewMin)} minutes {skewMin > 0 ? 'ahead' : 'behind'}. Sign-in still works, but recording times follow the device clock. Enable NTP on the device.
-          </div>
+          </Notice>
         )}
 
-        <div className="grid gap-6 lg:grid-cols-2">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-2">
           <Panel title="Identity">
-            <dl className="grid grid-cols-[9rem_1fr] gap-y-2 text-[13px]">
+            <dl className="grid grid-cols-[9rem_1fr] gap-y-2 text-sm">
               <dt className="text-muted">Status</dt>
               <dd><StatusLabel status={d.status} /></dd>
               <dt className="text-muted">Type</dt>
@@ -163,16 +180,16 @@ export function DeviceDetailPage() {
 
           <Panel title={d.protocol === 'onvif' ? 'ONVIF services' : 'Integration'}>
             {caps?.vendorApi && d.protocol !== 'onvif' ? (
-              <p className="text-[13px] text-muted">
+              <p className="text-sm text-muted">
                 This recorder is connected through its {caps.vendorApi.name === 'dahua-cgi' ? 'CP Plus / Dahua' : 'Hikvision'} web API instead of ONVIF:
                 live view, recording search and playback for all {caps.videoSourceCount} channels.
               </p>
             ) : caps ? (
               <>
-                <p className="mb-3 text-[13px] text-muted">
+                <p className="mb-3 text-sm text-muted">
                   Profiles implied by the services: {caps.inferredProfiles.join(', ') || 'none'}. This is not a conformance claim.
                 </p>
-                <ul className="grid grid-cols-2 gap-x-6 gap-y-1.5 text-[13px] sm:grid-cols-3">
+                <ul className="grid grid-cols-2 gap-x-6 gap-y-1.5 text-sm sm:grid-cols-3">
                   {caps.services.map((s) => (
                     <li key={s.name} className={`flex items-center gap-2 ${s.supported ? '' : 'text-faint'}`} title={s.reason ?? s.path}>
                       <span aria-hidden>{s.supported ? '✓' : '—'}</span>
@@ -182,7 +199,7 @@ export function DeviceDetailPage() {
                   ))}
                 </ul>
                 {d.recordingSummary && (
-                  <p className="mt-3 text-[13px] text-muted">
+                  <p className="mt-3 text-sm text-muted">
                     {d.recordingSummary.numberRecordings} recording(s)
                     {d.recordingSummary.dataFrom && `, from ${formatTime(d.recordingSummary.dataFrom)} to ${formatTime(d.recordingSummary.dataUntil)}`}.
                   </p>
@@ -194,29 +211,29 @@ export function DeviceDetailPage() {
           </Panel>
         </div>
 
-        <Panel title={`Cameras (${cameras.length})`}>
-          <ul className="-m-4 divide-y divide-line">
+        <Panel title={`Cameras (${cameras.length})`} flush>
+          <ul className="divide-y divide-line">
             {cameras.map((c) => (
-              <li key={c.id} className="flex items-center gap-3 px-4 py-2.5 text-[13px]">
+              <li key={c.id} className="flex min-h-12 items-center gap-3 px-4 py-2 text-sm">
                 <span className="w-12 text-muted tabular">CH{c.channel}</span>
                 <Link to={`/cameras/${c.id}`} className="flex-1 hover:text-accent">{c.name}</Link>
                 <span className="text-muted">{c.enabled ? '' : 'Disabled'}</span>
-                <Link to={`/playback?camera=${c.id}`} className={`text-accent hover:underline ${c.playbackAvailable ? '' : 'hidden'}`}>Playback</Link>
+                <Link to={`/playback?camera=${c.id}`} className={`${linkCls} ${c.playbackAvailable ? '' : 'hidden'}`}>Playback</Link>
               </li>
             ))}
           </ul>
         </Panel>
 
-        <Panel title={`Media profiles (${profiles.length})`}>
-          <div className="-m-4 overflow-x-auto">
-            <table className="w-full text-left text-[13px]">
+        <Panel title={`Media profiles (${profiles.length})`} flush>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
               <thead className="text-xs text-muted">
                 <tr className="border-b border-line">
-                  <th className="px-4 py-2 font-medium">Profile</th>
-                  <th className="px-4 py-2 font-medium">Role</th>
-                  <th className="px-4 py-2 font-medium">Video</th>
-                  <th className="px-4 py-2 font-medium">Service</th>
-                  <th className="px-4 py-2 font-medium">Stream address</th>
+                  <th className="px-4 py-2.5 font-medium">Profile</th>
+                  <th className="px-4 py-2.5 font-medium">Role</th>
+                  <th className="px-4 py-2.5 font-medium">Video</th>
+                  <th className="px-4 py-2.5 font-medium">Service</th>
+                  <th className="px-4 py-2.5 font-medium">Stream address</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
@@ -273,10 +290,10 @@ function CredentialsDialog({ deviceId, username: initial, onClose, onSaved }: { 
     }
   };
   return (
-    <div className="fixed inset-0 z-20 flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-labelledby="cred-title">
-      <form onSubmit={submit} className="w-full max-w-sm space-y-4 rounded-md border border-line bg-panel p-5">
-        <h2 id="cred-title" className="text-base font-semibold">Change credentials</h2>
-        <p className="text-[13px] text-muted">The new credentials are tested against the device before they are saved.</p>
+    <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/65 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="cred-title">
+      <form onSubmit={submit} className="w-full max-w-sm space-y-4 rounded-lg border border-line bg-panel p-5">
+        <h2 id="cred-title" className="text-lg font-semibold tracking-tight">Change credentials</h2>
+        <p className="text-sm text-muted">The new credentials are tested against the device before they are saved.</p>
         <Field label="ONVIF username"><Input value={username} onChange={(e) => setUsername(e.target.value)} required /></Field>
         <Field label="Password"><Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" required /></Field>
         <ErrorNote error={error} />
@@ -308,10 +325,10 @@ function ConnectionDialog({ deviceId, rtspPort, channels, onClose, onSaved }: { 
     }
   };
   return (
-    <div className="fixed inset-0 z-20 flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-labelledby="conn-title">
-      <form onSubmit={submit} className="w-full max-w-sm space-y-4 rounded-md border border-line bg-panel p-5">
-        <h2 id="conn-title" className="text-base font-semibold">Connection settings</h2>
-        <p className="text-[13px] text-muted">Live and recorded video are read from the recorder&apos;s RTSP port. Open streams reconnect with the new settings.</p>
+    <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/65 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="conn-title">
+      <form onSubmit={submit} className="w-full max-w-sm space-y-4 rounded-lg border border-line bg-panel p-5">
+        <h2 id="conn-title" className="text-lg font-semibold tracking-tight">Connection settings</h2>
+        <p className="text-sm text-muted">Live and recorded video are read from the recorder&apos;s RTSP port. Open streams reconnect with the new settings.</p>
         <Field label="RTSP port" hint="CP Plus / Dahua and Hikvision default to 554"><Input inputMode="numeric" value={port} onChange={(e) => setPort(e.target.value.replace(/\D/g, ''))} required /></Field>
         <Field label="Channels" hint="Blank = use the number the recorder reports"><Input inputMode="numeric" value={ch} onChange={(e) => setCh(e.target.value.replace(/\D/g, ''))} placeholder="Auto" /></Field>
         <ErrorNote error={error} />

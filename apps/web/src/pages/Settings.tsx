@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { api, type Role } from '../lib/api';
 import { useAuth } from '../lib/auth';
-import { Button, Dot, ErrorNote, Field, formatTime, Input, PageHeader, Panel, Select, useData } from '../components/ui';
+import { Button, Dot, ErrorNote, Field, formatTime, Input, Notice, PageHeader, Panel, Select, toolbarSelectCls, useData } from '../components/ui';
 
 const ROLE_HELP: Record<Role, string> = {
   admin: 'Everything, including devices, users and settings',
@@ -13,7 +13,7 @@ export function SettingsPage() {
   return (
     <div>
       <PageHeader title="Settings" description="Users, sites and system status." />
-      <div className="space-y-6 p-6">
+      <div className="space-y-6 p-4 sm:p-6">
         <SystemPanel />
         <UsersPanel />
         <SitesPanel />
@@ -28,10 +28,10 @@ function SystemPanel() {
     <Panel title="System">
       <ErrorNote error={error} />
       {data && (
-        <dl className="grid gap-x-8 gap-y-2 text-[13px] sm:grid-cols-[10rem_1fr_10rem_1fr]">
+        <dl className="grid grid-cols-[9rem_1fr] gap-x-6 gap-y-2.5 text-sm lg:grid-cols-[10rem_1fr_10rem_1fr]">
           <dt className="text-muted">Media gateway</dt>
           <dd className="flex items-center gap-2">
-            <Dot tone={data.mediaGateway?.ok ? 'live' : 'rec'} />
+            <Dot tone={data.mediaGateway?.ok ? 'live' : 'off'} />
             {data.mediaGateway?.ok ? 'Connected' : `Unreachable: ${data.mediaGateway?.error ?? ''}`}
           </dd>
           <dt className="text-muted">Active live paths</dt>
@@ -45,9 +45,9 @@ function SystemPanel() {
           <dt className="text-muted">Uptime</dt>
           <dd className="tabular">{Math.round((data.uptimeSec ?? 0) / 60)} min</dd>
           <dt className="text-muted">Allowed device networks</dt>
-          <dd className="sm:col-span-3 tabular">{(data.networkPolicy?.allowedCidrs ?? []).join(', ')}</dd>
+          <dd className="tabular lg:col-span-3">{(data.networkPolicy?.allowedCidrs ?? []).join(', ')}</dd>
           {data.discoveryUnauthenticated && (
-            <dd className="text-warn sm:col-span-4">Discovery is open without sign-in (development setting).</dd>
+            <dd className="sm:col-span-4"><Notice>Discovery is open without sign-in (development setting).</Notice></dd>
           )}
         </dl>
       )}
@@ -92,26 +92,26 @@ function UsersPanel() {
   return (
     <Panel title="Users">
       <ErrorNote error={error ?? users.error} className="mb-4" />
-      <div className="-mx-4 -mt-4 overflow-x-auto">
-        <table className="w-full text-left text-[13px]">
+      <div className="scroll-thin -mx-4 -mt-4 overflow-x-auto">
+        <table className="w-full text-left text-sm">
           <thead className="text-xs text-muted">
             <tr className="border-b border-line">
-              <th className="px-4 py-2 font-medium">User</th>
-              <th className="px-4 py-2 font-medium">Role</th>
-              <th className="px-4 py-2 font-medium">Last sign-in</th>
+              <th className="px-4 py-2.5 font-medium">User</th>
+              <th className="px-4 py-2.5 font-medium">Role</th>
+              <th className="whitespace-nowrap px-4 py-2.5 font-medium">Last sign-in</th>
               <th className="px-4 py-2" />
             </tr>
           </thead>
           <tbody className="divide-y divide-line">
             {users.data?.users.map((u) => (
               <tr key={u.id} className={u.disabled ? 'text-faint' : ''}>
-                <td className="px-4 py-2">{u.username}{u.disabled && ' (disabled)'}</td>
+                <td className="whitespace-nowrap px-4 py-2">{u.username}{u.disabled && ' (disabled)'}</td>
                 <td className="px-4 py-2">
                   <select
                     value={u.role}
                     disabled={u.id === me?.id}
                     onChange={(e) => void update(u.id, { role: e.target.value as Role })}
-                    className="h-7 rounded border border-line bg-canvas px-2 text-ink disabled:text-faint"
+                    className={toolbarSelectCls}
                     title={ROLE_HELP[u.role]}
                   >
                     <option value="admin">Administrator</option>
@@ -119,9 +119,9 @@ function UsersPanel() {
                     <option value="viewer">Viewer</option>
                   </select>
                 </td>
-                <td className="px-4 py-2 text-muted">{formatTime(u.lastLoginAt)}</td>
-                <td className="space-x-2 px-4 py-2 text-right">
-                  {u.role === 'viewer' && (
+                <td className="whitespace-nowrap px-4 py-2 text-muted">{formatTime(u.lastLoginAt)}</td>
+                <td className="space-x-1 whitespace-nowrap px-4 py-2 text-right">
+                  {u.role !== 'admin' && (
                     <Button variant="ghost" onClick={() => setEditing(editing === u.id ? null : u.id)}>
                       Camera access
                     </Button>
@@ -139,7 +139,7 @@ function UsersPanel() {
       </div>
       {editing && <PermissionsEditor userId={editing} cameras={cams.data?.cameras ?? []} onDone={() => setEditing(null)} />}
 
-      <form onSubmit={create} className="mt-5 grid items-end gap-3 border-t border-line pt-4 sm:grid-cols-[1fr_1fr_12rem_auto]">
+      <form onSubmit={create} className="mt-5 grid items-start gap-3 border-t border-line pt-5 sm:grid-cols-[1fr_1fr_12rem_auto]">
         <Field label="New username"><Input value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} required /></Field>
         <Field label="Password" hint="At least 10 characters"><Input type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} autoComplete="new-password" required /></Field>
         <Field label="Role" hint={ROLE_HELP[form.role]}>
@@ -149,7 +149,7 @@ function UsersPanel() {
             <option value="admin">Administrator</option>
           </Select>
         </Field>
-        <Button type="submit" variant="primary" busy={busy} className="mb-5">Create user</Button>
+        <Button type="submit" variant="primary" busy={busy} className="sm:mt-[1.625rem]">Create user</Button>
       </form>
     </Panel>
   );
@@ -178,15 +178,15 @@ function PermissionsEditor({ userId, cameras, onDone }: { userId: string; camera
     }
   };
   return (
-    <div className="mt-4 rounded border border-line bg-canvas p-4">
-      <h3 className="mb-2 text-[13px] font-semibold">Camera access</h3>
-      <ul className="max-h-64 space-y-1 overflow-auto text-[13px]">
+    <div className="mt-4 rounded-md border border-line bg-canvas p-4">
+      <h3 className="mb-3 text-sm font-semibold">Camera access</h3>
+      <ul className="scroll-thin max-h-80 divide-y divide-line overflow-auto text-sm">
         {cameras.map((c) => (
-          <li key={c.id} className="grid grid-cols-[1fr_6rem_6rem_6rem] items-center">
+          <li key={c.id} className="grid min-h-11 grid-cols-[1fr_auto_auto_auto] items-center gap-x-4 py-1">
             <span className="truncate">{c.name}</span>
-            <label className="flex items-center gap-1.5"><input type="checkbox" checked={current[c.id]?.canLive ?? false} onChange={() => toggle(c.id, 'canLive')} className="accent-[#79b4f2]" /> Live</label>
-            <label className="flex items-center gap-1.5"><input type="checkbox" checked={current[c.id]?.canPlayback ?? false} onChange={() => toggle(c.id, 'canPlayback')} className="accent-[#79b4f2]" /> Playback</label>
-            <label className="flex items-center gap-1.5"><input type="checkbox" checked={current[c.id]?.canPtz ?? false} onChange={() => toggle(c.id, 'canPtz')} className="accent-[#79b4f2]" /> PTZ</label>
+            <label className="flex min-h-11 items-center gap-2 sm:min-h-0"><input type="checkbox" checked={current[c.id]?.canLive ?? false} onChange={() => toggle(c.id, 'canLive')} className="size-4" /> Live</label>
+            <label className="flex min-h-11 items-center gap-2 sm:min-h-0"><input type="checkbox" checked={current[c.id]?.canPlayback ?? false} onChange={() => toggle(c.id, 'canPlayback')} className="size-4" /> Playback</label>
+            <label className="flex min-h-11 items-center gap-2 sm:min-h-0"><input type="checkbox" checked={current[c.id]?.canPtz ?? false} onChange={() => toggle(c.id, 'canPtz')} className="size-4" /> PTZ</label>
           </li>
         ))}
       </ul>
@@ -228,18 +228,18 @@ function SitesPanel() {
 
   return (
     <Panel title="Sites and edge agents">
-      <p className="mb-4 max-w-3xl text-[13px] text-muted">
+      <p className="mb-4 max-w-3xl text-sm text-muted">
         A remote site runs the UNOview edge agent inside its own network. The agent discovers and talks to cameras locally and connects out to this server, so no camera ports are opened to the internet.
       </p>
       <ErrorNote error={error ?? sites.error} className="mb-4" />
-      <ul className="divide-y divide-line rounded border border-line">
+      <ul className="divide-y divide-line rounded-md border border-line">
         {sites.data?.sites.map((s) => (
-          <li key={s.id} className="flex flex-wrap items-center gap-3 px-4 py-2.5 text-[13px]">
+          <li key={s.id} className="flex min-h-12 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 text-sm">
             <span className="min-w-40 flex-1">{s.name}</span>
             <span className="text-muted">{s.mode === 'local' ? 'This server’s network' : 'Edge agent'}</span>
             {s.mode === 'edge' && (
               <span className="inline-flex items-center gap-2">
-                <Dot tone={s.agent?.online ? 'live' : s.agent?.revoked ? 'idle' : 'rec'} />
+                <Dot tone={s.agent?.online ? 'live' : s.agent?.revoked ? 'idle' : 'off'} />
                 {s.agent?.online ? `Online${s.agent.hostname ? ` (${s.agent.hostname})` : ''}` : s.agent?.revoked ? 'Revoked' : `Offline, last seen ${formatTime(s.agent?.lastSeenAt)}`}
               </span>
             )}
@@ -249,9 +249,9 @@ function SitesPanel() {
         ))}
       </ul>
       {token && (
-        <div className="mt-4 rounded border border-accent/40 bg-accent/10 p-3 text-[13px]">
+        <div className="mt-4 rounded-md border border-accent/40 bg-accent/10 p-3 text-sm">
           <p>Agent token for {token.site}. Copy it into the agent’s EDGE_TOKEN setting now; it is not shown again.</p>
-          <code className="mt-2 block break-all rounded bg-canvas px-2 py-1.5 text-xs">{token.token}</code>
+          <code className="mt-2 block break-all rounded-sm bg-canvas px-2 py-1.5 text-xs">{token.token}</code>
         </div>
       )}
       <form onSubmit={createEdgeSite} className="mt-4 flex flex-wrap items-end gap-3">
