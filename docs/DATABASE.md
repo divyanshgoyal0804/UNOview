@@ -15,6 +15,8 @@ advisory lock; applied versions are recorded in `schema_migrations`.
 | `media_profiles` | Profiles per device | Media1/Media2 or `vendor` (CP Plus/Dahua, Hikvision URL schemes), encoder settings, main/sub role, credential-free stream URI. |
 | `cameras` | One per video source (IP camera, or NVR channel) | `main_profile_token`, `sub_profile_token`, optional `recording_token`, optional `playback_device_id` + `playback_channel` (record-on-NVR setups), `enabled`. |
 | `camera_permissions` | Viewer grants | `(user_id, camera_id)` with `can_live`, `can_playback`. Admin/operator do not need rows. |
+| `alert_rules` | Per-site alert rules | `source ∈ {device, analytics}`, `camera_ids` (NULL = all), `event_kinds`, `object_types`, `geometry` (analytics), `schedule` (jsonb, IANA zone, windows may cross midnight), `severity`, `cooldown_sec`, `notify`. Four defaults are seeded per site (person-after-hours is disabled). |
+| `alerts` | Rule matches | One row per (rule, camera) within the cooldown; repeats bump `count`/`last_at`. `snapshot` bytea (JPEG ≤ 512 KB), `status ∈ {new, acknowledged, resolved}`. Deleted daily after `ALERT_RETENTION_DAYS`. |
 | `audit_log` | Security-relevant actions | login success/failure, device/user/edge changes. |
 
 Relationships: `sites 1─* devices 1─* cameras`, `devices 1─1 device_credentials`,

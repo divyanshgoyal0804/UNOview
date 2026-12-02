@@ -14,6 +14,7 @@ import type {
 import { AdapterRegistry, probeDevice } from '../adapters/registry.js';
 import { DiscoveryService, type DiscoveryOptions, type DiscoveryResult } from '../discovery/ws-discovery.js';
 import type { NetworkPolicy } from '../security/network-policy.js';
+import type { AdapterEvent, DeviceEvent, WatchState } from '../events/types.js';
 import { RtspReplayProxy, type ReplaySessionInfo, type ReplaySessionSpec } from '../rtsp/replay-proxy.js';
 import {
   DeviceError,
@@ -60,6 +61,15 @@ export interface DeviceGateway {
   ptzRemovePreset(ref: DeviceRef, target: PtzTarget, presetToken: string): Promise<void>;
   ptzFocus(ref: DeviceRef, target: PtzTarget, dir: FocusDirection): Promise<void>;
   ptzIris(ref: DeviceRef, target: PtzTarget, dir: IrisDirection): Promise<void>;
+  /**
+   * Start (idempotently) streaming the device's own events. Returns once the watch is registered; events
+   * arrive through the runtime's `onEvent` callback (local) or edge `event` messages (remote), and state
+   * changes through `onWatchState`. A watch whose credentials are rejected stops and is NOT retried.
+   */
+  watchEvents(ref: DeviceRef): Promise<void>;
+  unwatchEvents(key: string): Promise<void>;
+  /** One JPEG still for a 1-based channel (<= 512 KB; 4 s). */
+  getSnapshot(ref: DeviceRef, channel: number): Promise<{ contentType: string; base64: string }>;
 }
 
 /** A PTZ move/focus/iris command not refreshed within this long is followed by an automatic stop. */
@@ -72,6 +82,19 @@ export interface DeviceRuntimeOptions {
   log?: AdapterContext['log'];
   /** Keep authenticated adapter sessions this long when idle. Default 5 min. */
   adapterIdleMs?: number;
+  /** Receives every event of every watched device. Must not throw. */
+  onEvent?: (event: DeviceEvent) => void;
+  /** Receives event-watch lifecycle changes (`key` is the DeviceRef key). */
+  onWatchState?: (key: string, state: WatchState, message?: string) => void;
+  /** Reconnect backoff for dropped event streams. Default 2 s → 60 s with jitter. */
+  eventBackoff?: { minMs: number; maxMs: number };
+  /** Event stream is dropped when nothing (heartbeats included) arrives for this long. Default 30 s. */
+  eventHeartbeatTimeoutMs?: number;
+}
+
+interface Watch {
+  fingerprint: string;
+  abort: AbortController;
 }
 
 interface CachedAdapter {
@@ -88,6 +111,7 @@ export class DeviceRuntime implements DeviceGateway {
   private readonly ctx: AdapterContext;
   /** Dead-man timers keyed by device + channel/profile (+ motion kind). */
   private readonly deadman = new Map<string, NodeJS.Timeout>();
+  private readonly watches = new Map<string, Watch>();
 
   constructor(private readonly opts: DeviceRuntimeOptions) {
     this.registry = opts.registry ?? new AdapterRegistry();
@@ -107,11 +131,15 @@ export class DeviceRuntime implements DeviceGateway {
     return probeDevice(this.registry, target, this.ctx, opts);
   }
 
-  private adapterFor(ref: DeviceRef): DeviceAdapter {
-    // Fingerprint covers URL + credentials so a credential change drops the cached session.
-    const fingerprint = createHash('sha256')
-      .update(`${ref.adapterId}\n${ref.target.deviceServiceUrl}\n${ref.target.credentials.username}\n${ref.target.credentials.password}`)
+  /** Covers URL + credentials (+ options) so a change drops cached sessions and restarts event watches. */
+  private fingerprintOf(ref: DeviceRef): string {
+    return createHash('sha256')
+      .update(`${ref.adapterId}\n${ref.target.deviceServiceUrl}\n${ref.target.credentials.username}\n${ref.target.credentials.password}\n${JSON.stringify(ref.target.options ?? {})}`)
       .digest('hex');
+  }
+
+  private adapterFor(ref: DeviceRef): DeviceAdapter {
+    const fingerprint = this.fingerprintOf(ref);
     const existing = this.cache.get(ref.key);
     const idle = this.opts.adapterIdleMs ?? 5 * 60_000;
     if (existing && existing.fingerprint === fingerprint) {
@@ -230,6 +258,103 @@ export class DeviceRuntime implements DeviceGateway {
     else this.armDeadman(key, () => this.withAdapter(ref, (a) => this.ptzOf(a).iris(target, 'stop')));
   }
 
+  // ---------------- events ----------------
+
+  async getSnapshot(ref: DeviceRef, channel: number): Promise<{ contentType: string; base64: string }> {
+    const img = await this.withAdapter(ref, (a) => {
+      if (!a.events) throw new DeviceError('NOT_SUPPORTED', `adapter ${a.id} does not provide snapshots`);
+      return a.events.snapshot(channel);
+    });
+    return { contentType: img.contentType, base64: img.data.toString('base64') };
+  }
+
+  async watchEvents(ref: DeviceRef): Promise<void> {
+    const fingerprint = this.fingerprintOf(ref);
+    const existing = this.watches.get(ref.key);
+    if (existing?.fingerprint === fingerprint) return;
+    if (existing) this.stopWatch(ref.key, false);
+    const watch: Watch = { fingerprint, abort: new AbortController() };
+    this.watches.set(ref.key, watch);
+    void this.runWatch(ref, watch);
+  }
+
+  async unwatchEvents(key: string): Promise<void> {
+    this.stopWatch(key, true);
+  }
+
+  /** Stop every watch (edge agent: central went away). */
+  stopAllWatches(): void {
+    for (const key of [...this.watches.keys()]) this.stopWatch(key, true);
+  }
+
+  private stopWatch(key: string, report: boolean): void {
+    const w = this.watches.get(key);
+    if (!w) return;
+    this.watches.delete(key);
+    w.abort.abort();
+    if (report) this.opts.onWatchState?.(key, 'stopped');
+  }
+
+  private async runWatch(ref: DeviceRef, watch: Watch): Promise<void> {
+    const { minMs, maxMs } = this.opts.eventBackoff ?? { minMs: 2000, maxMs: 60_000 };
+    const state = (s: WatchState, message?: string) => {
+      if (!watch.abort.signal.aborted) this.opts.onWatchState?.(ref.key, s, message);
+    };
+    let attempt = 0;
+    while (!watch.abort.signal.aborted) {
+      let opened = false;
+      try {
+        // A dedicated adapter instance: the watch must not be cut by the idle-session cache.
+        const adapter = this.registry.create(ref.adapterId, ref.target, this.ctx);
+        if (!adapter.events) {
+          state('unsupported', `adapter ${adapter.id} does not provide events`);
+          break;
+        }
+        await adapter.events.watch({
+          signal: watch.abort.signal,
+          ...(this.opts.eventHeartbeatTimeoutMs !== undefined && { heartbeatTimeoutMs: this.opts.eventHeartbeatTimeoutMs }),
+          onOpen: () => {
+            opened = true;
+            attempt = 0;
+            state('connected');
+          },
+          onEvent: (e: AdapterEvent) => {
+            if (watch.abort.signal.aborted) return;
+            try {
+              this.opts.onEvent?.({ ...e, deviceKey: ref.key, source: 'device' });
+            } catch (err) {
+              this.ctx.log?.('warn', 'event handler failed', { error: (err as Error).message });
+            }
+          },
+        });
+      } catch (err) {
+        if (watch.abort.signal.aborted) break;
+        const code = (err as { code?: string }).code;
+        if (code === 'AUTH_FAILED') {
+          // Never retry rejected credentials: many NVRs lock the account after a few failures.
+          state('auth_failed', (err as Error).message);
+          break;
+        }
+        if (code === 'NOT_SUPPORTED' || code === 'POLICY_VIOLATION') {
+          state('unsupported', (err as Error).message);
+          break;
+        }
+        this.ctx.log?.('warn', 'event stream failed', { device: ref.key, code, error: (err as Error).message });
+      }
+      if (watch.abort.signal.aborted) break;
+      state('reconnecting');
+      const base = Math.min(maxMs, minMs * 2 ** Math.min(attempt, 10));
+      attempt = opened ? 1 : attempt + 1;
+      const delay = base * (0.75 + Math.random() * 0.5);
+      await new Promise<void>((resolve) => {
+        const t = setTimeout(resolve, delay);
+        t.unref?.();
+        watch.abort.signal.addEventListener('abort', () => (clearTimeout(t), resolve()), { once: true });
+      });
+    }
+    if (this.watches.get(ref.key) === watch) this.watches.delete(ref.key);
+  }
+
   async createMediaSession(spec: ReplaySessionSpec): Promise<ReplaySessionInfo> {
     return this.opts.proxy.createSession(spec);
   }
@@ -251,6 +376,7 @@ export class DeviceRuntime implements DeviceGateway {
   }
 
   async close(): Promise<void> {
+    this.stopAllWatches();
     for (const t of this.deadman.values()) clearTimeout(t);
     this.deadman.clear();
     await Promise.all([...this.cache.keys()].map((k) => this.invalidate(k)));

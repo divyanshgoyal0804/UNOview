@@ -1,6 +1,7 @@
 import { DeviceError, type DeviceErrorCode } from '../types.js';
 import { dispatchMediaRpc, mediaErrorCode, MEDIA_RPC_METHODS, type MediaGateway, type MediaRpcMethod } from '../media/media-gateway.js';
 import { MediaMtxError } from '../media/mediamtx-client.js';
+import type { DeviceEvent, WatchState } from '../events/types.js';
 import type { DeviceGateway } from './device-runtime.js';
 
 /**
@@ -29,6 +30,9 @@ export const RPC_METHODS = [
   'ptzRemovePreset',
   'ptzFocus',
   'ptzIris',
+  'watchEvents',
+  'unwatchEvents',
+  'getSnapshot',
 ] as const satisfies readonly (keyof DeviceGateway)[];
 
 export type DeviceRpcMethod = (typeof RPC_METHODS)[number];
@@ -36,6 +40,10 @@ export type RpcMethod = DeviceRpcMethod | MediaRpcMethod;
 
 export type EdgeMessage =
   | { type: 'hello'; protocol: number; agentVersion: string; hostname: string; mediaHost: string }
+  /** edge → central: an event from a watched device (or on-edge analytics). Fire-and-forget; central validates and deduplicates. */
+  | { type: 'event'; event: DeviceEvent }
+  /** edge → central: lifecycle of an event watch (e.g. `auth_failed`, so central stops asking). */
+  | { type: 'watch'; key: string; state: WatchState; message?: string }
   | { type: 'req'; id: string; method: RpcMethod; params: unknown[] }
   | { type: 'res'; id: string; ok: true; result: unknown }
   | { type: 'res'; id: string; ok: false; error: { code: string; message: string } };

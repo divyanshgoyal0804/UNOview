@@ -12,6 +12,7 @@ import type {
   VideoSource,
 } from '../types.js';
 import type { NetworkPolicy } from '../security/network-policy.js';
+import type { AdapterEvent } from '../events/types.js';
 
 export interface PlaybackRequest {
   /** ONVIF recording token, when known (from searchRecordings). */
@@ -57,6 +58,24 @@ export interface PtzController {
   iris(target: PtzTarget, dir: IrisDirection): Promise<void>;
 }
 
+export interface SnapshotImage {
+  contentType: 'image/jpeg';
+  data: Buffer;
+}
+
+/** A vendor event stream. `watch` resolves when the stream ends and rejects with DeviceError on failure. */
+export interface EventStream {
+  watch(opts: {
+    signal?: AbortSignal;
+    /** Called once the stream is established (after authentication). */
+    onOpen?: () => void;
+    onEvent: (event: AdapterEvent) => void;
+    heartbeatTimeoutMs?: number;
+  }): Promise<void>;
+  /** One still image for a 1-based channel (<= 512 KB, 4 s). */
+  snapshot(channel: number): Promise<SnapshotImage>;
+}
+
 /**
  * Normalized device adapter. The application only ever talks to devices
  * through this interface, so a proprietary SDK integration (Hikvision ISAPI,
@@ -78,6 +97,8 @@ export interface DeviceAdapter {
   getPlaybackSource(request: PlaybackRequest): Promise<PlaybackSource>;
   /** Present when the adapter can drive PTZ (the device may still lack a PTZ unit). */
   readonly ptz?: PtzController;
+  /** Present when the adapter can stream device events and fetch snapshots. */
+  readonly events?: EventStream;
   close(): Promise<void>;
 }
 

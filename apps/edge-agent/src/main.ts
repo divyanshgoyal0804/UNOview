@@ -40,20 +40,29 @@ const proxy = new RtspReplayProxy({
   ...(env.RTSP_PROXY_ALLOWED_CLIENTS.length && { allowedClients: env.RTSP_PROXY_ALLOWED_CLIENTS }),
 });
 await proxy.start();
-const runtime = new DeviceRuntime({ policy, proxy, log: (level, msg, data) => log(level, msg, data) });
+// Device events go to central through the agent (created below; events before connect are dropped).
+let agent: EdgeAgent | undefined;
+const runtime = new DeviceRuntime({
+  policy,
+  proxy,
+  log: (level, msg, data) => log(level, msg, data),
+  onEvent: (event) => void agent?.sendEvent(event),
+  onWatchState: (key, state, message) => agent?.sendWatchState(key, state, message),
+});
 const media = env.EDGE_MEDIAMTX_PASS
   ? new LocalMediaGateway(
       new MediaMtxClient({ apiUrl: env.EDGE_MEDIAMTX_API_URL, webrtcUrl: env.EDGE_MEDIAMTX_WEBRTC_URL, user: env.EDGE_MEDIAMTX_USER, pass: env.EDGE_MEDIAMTX_PASS }),
     )
   : undefined;
 if (!media) log('warn', 'EDGE_MEDIAMTX_PASS is not set: live/playback video for this site is disabled');
-const agent = new EdgeAgent({
+agent = new EdgeAgent({
   centralUrl: env.CENTRAL_URL,
   token: env.EDGE_TOKEN,
   mediaHost: env.EDGE_MEDIA_HOST,
   gateway: runtime,
   ...(media && { media }),
   ...(env.CENTRAL_CA_FILE && { ca: readFileSync(env.CENTRAL_CA_FILE, 'utf8') }),
+  onDisconnect: () => runtime.stopAllWatches(),
   log,
 });
 agent.start();
@@ -61,7 +70,7 @@ log('info', 'edge agent started', { proxyPort: proxy.listeningPort, central: new
 
 for (const sig of ['SIGINT', 'SIGTERM'] as const) {
   process.on(sig, async () => {
-    agent.stop();
+    agent?.stop();
     await runtime.close();
     await proxy.stop();
     process.exit(0);

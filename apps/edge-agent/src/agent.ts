@@ -5,8 +5,10 @@ import {
   EDGE_PROTOCOL_VERSION,
   encodeMessage,
   rpcError,
+  type DeviceEvent,
   type DeviceGateway,
   type MediaGateway,
+  type WatchState,
 } from '@unoview/device-sdk';
 import WebSocket from 'ws';
 
@@ -23,6 +25,8 @@ export interface EdgeAgentOptions {
   version?: string;
   /** Pin the central server's TLS certificate authority (PEM). */
   ca?: string;
+  /** Called whenever the connection to central is lost (e.g. stop event watches; central re-requests them on reconnect). */
+  onDisconnect?: () => void;
   log?: (level: 'info' | 'warn' | 'error', msg: string, data?: Record<string, unknown>) => void;
 }
 
@@ -52,6 +56,23 @@ export class EdgeAgent {
     this.stopped = true;
     if (this.timer) clearTimeout(this.timer);
     this.ws?.close(1000, 'agent stopping');
+  }
+
+  /**
+   * Forward an event (device or on-edge analytics) to central. Fire-and-forget: events raised while
+   * disconnected, or while the socket is backed up, are dropped (alerts are real-time, not a queue).
+   */
+  sendEvent(event: DeviceEvent): boolean {
+    const ws = this.ws;
+    if (!this.connected || !ws || ws.readyState !== WebSocket.OPEN || ws.bufferedAmount > 2 * 1024 * 1024) return false;
+    ws.send(encodeMessage({ type: 'event', event }));
+    return true;
+  }
+
+  sendWatchState(key: string, state: WatchState, message?: string): void {
+    const ws = this.ws;
+    if (!this.connected || !ws || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(encodeMessage({ type: 'watch', key, state, ...(message && { message: message.slice(0, 300) }) }));
   }
 
   private log(level: 'info' | 'warn' | 'error', msg: string, data?: Record<string, unknown>) {
@@ -87,6 +108,11 @@ export class EdgeAgent {
     ws.on('error', (err) => this.log('warn', 'connection error', { error: err.message }));
     ws.on('close', (code) => {
       this.connected = false;
+      try {
+        this.opts.onDisconnect?.();
+      } catch {
+        /* never let a hook break reconnection */
+      }
       if (this.stopped) return;
       const delay = Math.min(60_000, 1000 * 2 ** Math.min(this.attempt++, 6)) * (0.5 + Math.random() / 2);
       this.log('warn', 'disconnected; reconnecting', { code, delayMs: Math.round(delay) });

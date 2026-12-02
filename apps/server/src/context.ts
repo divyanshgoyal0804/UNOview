@@ -3,6 +3,9 @@ import type { DeviceGateway, MediaMtxClient, NetworkPolicy } from '@unoview/devi
 import type { AppConfig } from './config.js';
 import type { Db } from './db/db.js';
 import type { CredentialCipher } from './lib/crypto.js';
+import type { AlertService } from './modules/alerts/alert-service.js';
+import type { EventService } from './modules/alerts/event-service.js';
+import type { RuleService } from './modules/alerts/rule-service.js';
 import type { AuthService, PermissionService } from './modules/auth/auth-service.js';
 import type { DeviceService } from './modules/devices/device-service.js';
 import type { HealthMonitor } from './modules/devices/health-monitor.js';
@@ -32,5 +35,10 @@ export interface AppContext {
   streams: StreamManager;
   playback: PlaybackManager;
   edge: EdgeHub;
+  rules: RuleService;
+  /** Alert store + typed `alert` emitter (notifier hook). */
+  alerts: AlertService;
+  /** Device event watches and the events -> rules -> alerts pipeline. */
+  events: EventService;
   health?: HealthMonitor;
 }

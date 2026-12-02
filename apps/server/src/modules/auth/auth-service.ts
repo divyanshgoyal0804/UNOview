@@ -92,6 +92,16 @@ export class AuthService {
     return { user, renewedUntil };
   }
 
+  /** True while the session exists, has not expired and its user is enabled. Does not slide the expiry. */
+  async sessionValid(token: string): Promise<boolean> {
+    if (!token || token.length > 128) return false;
+    const { rows } = await this.db.query(
+      'SELECT 1 FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = $1 AND s.expires_at > now() AND NOT u.disabled',
+      [sha256(token)],
+    );
+    return rows.length > 0;
+  }
+
   async logout(token: string): Promise<void> {
     await this.db.query('DELETE FROM sessions WHERE token_hash = $1', [sha256(token)]);
   }
@@ -185,6 +195,13 @@ export class PermissionService {
   async visibleCameraIds(user: AuthUser): Promise<string[] | null> {
     if (user.role === 'admin' || user.role === 'operator') return null;
     const { rows } = await this.db.query('SELECT camera_id FROM camera_permissions WHERE user_id = $1 AND (can_live OR can_playback)', [user.id]);
+    return rows.map((r) => r.camera_id);
+  }
+
+  /** Camera ids the user may watch live; null = all cameras (admins and operators). */
+  async liveCameraIds(user: AuthUser): Promise<string[] | null> {
+    if (user.role === 'admin' || user.role === 'operator') return null;
+    const { rows } = await this.db.query('SELECT camera_id FROM camera_permissions WHERE user_id = $1 AND can_live', [user.id]);
     return rows.map((r) => r.camera_id);
   }
 

@@ -90,6 +90,17 @@ export function statusFromError(err: unknown): { status: string; message: string
 const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null);
 
 export class DeviceService {
+  /** Notified after a device was added/refreshed/re-credentialed/removed (event watches follow). */
+  onDeviceChanged?: (e: { deviceId: string; siteId: string; kind: 'changed' | 'removed' }) => void;
+
+  private notify(deviceId: string, siteId: string, kind: 'changed' | 'removed'): void {
+    try {
+      this.onDeviceChanged?.({ deviceId, siteId, kind });
+    } catch {
+      /* listeners must never fail a device operation */
+    }
+  }
+
   constructor(
     private readonly db: Db,
     private readonly cipher: CredentialCipher,
@@ -278,6 +289,7 @@ export class DeviceService {
     } finally {
       client.release();
     }
+    this.notify(id, input.siteId, 'changed');
     return this.get(id);
   }
 
@@ -367,6 +379,7 @@ export class DeviceService {
       client.release();
     }
     await (await this.gateways.forSite(siteId)).invalidate(id).catch(() => undefined);
+    this.notify(id, siteId, 'changed');
     return this.get(id);
   }
 
@@ -425,6 +438,7 @@ export class DeviceService {
     const device = await this.get(id);
     await this.db.query('DELETE FROM devices WHERE id = $1', [id]);
     await (await this.gateways.forSite(device.siteId)).invalidate(id).catch(() => undefined);
+    this.notify(id, device.siteId, 'removed');
   }
 
   // ---------------- cameras ----------------

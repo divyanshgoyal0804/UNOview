@@ -13,6 +13,10 @@ import { SESSION_COOKIE } from './http.js';
 import { CredentialCipher } from './lib/crypto.js';
 import { deviceErrorToHttp, HttpError } from './lib/errors.js';
 import { AuthService, PermissionService } from './modules/auth/auth-service.js';
+import { AlertService } from './modules/alerts/alert-service.js';
+import { EventService } from './modules/alerts/event-service.js';
+import { RuleService } from './modules/alerts/rule-service.js';
+import { alertRoutes } from './modules/alerts/routes.js';
 import { authRoutes } from './modules/auth/routes.js';
 import { DeviceService } from './modules/devices/device-service.js';
 import { HealthMonitor } from './modules/devices/health-monitor.js';
@@ -35,6 +39,8 @@ export interface BuildOptions {
   mediamtx?: MediaMtxClient;
   logger?: boolean;
   disableHealthMonitor?: boolean;
+  /** Do not start device event watches (tests). Events can still be ingested. */
+  disableEventWatch?: boolean;
 }
 
 export interface BuiltApp {
@@ -83,10 +89,14 @@ export async function buildApp(config: AppConfig, opts: BuildOptions = {}): Prom
   await proxy.start();
   proxy.on('error', (sessionId, err) => app.log.warn({ sessionId, err: err.message }, 'rtsp proxy session error'));
 
+  // The event service needs the runtime (local watches) and vice versa: bind late.
+  const eventSink: { events?: EventService } = {};
   const runtime = new DeviceRuntime({
     policy,
     proxy,
     log: (level, msg, data) => app.log[level]({ ...data }, msg),
+    onEvent: (event) => eventSink.events?.ingest(event),
+    onWatchState: (key, state, message) => eventSink.events?.handleWatchState(key, state, message),
   });
 
   const edge = new EdgeHub(db, app.log);
@@ -113,6 +123,30 @@ export async function buildApp(config: AppConfig, opts: BuildOptions = {}): Prom
   const playback = new PlaybackManager({ devices, gateways, media, log: app.log });
   const auth = new AuthService(db, config.SESSION_TTL_HOURS * 3600_000);
 
+  const permissions = new PermissionService(db);
+  const rules = new RuleService(db);
+  const alerts = new AlertService(db, permissions);
+  const events = new EventService({
+    db,
+    devices,
+    gateways,
+    rules,
+    alerts,
+    log: app.log,
+    defaultTimezone: config.SITE_TIMEZONE,
+    watchEnabled: !opts.disableEventWatch,
+  });
+  eventSink.events = events;
+  devices.onDeviceChanged = ({ deviceId, siteId, kind }) => {
+    if (kind === 'removed') void events.removeDevice(deviceId, siteId);
+    else void events.syncDevice(deviceId, { reset: true });
+  };
+  edge.setEventSink({
+    onEvent: (siteId, event) => events.ingest(event, { siteId }),
+    onWatchState: (_siteId, key, state, message) => events.handleWatchState(key, state, message),
+    onConnected: (siteId) => void events.syncSite(siteId),
+  });
+
   const ctx: AppContext = {
     config,
     db,
@@ -120,7 +154,7 @@ export async function buildApp(config: AppConfig, opts: BuildOptions = {}): Prom
     cipher,
     policy,
     auth,
-    permissions: new PermissionService(db),
+    permissions,
     gateways,
     devices,
     mediamtx,
@@ -128,6 +162,9 @@ export async function buildApp(config: AppConfig, opts: BuildOptions = {}): Prom
     streams,
     playback,
     edge,
+    rules,
+    alerts,
+    events,
   };
 
   const bootstrap = await auth.ensureBootstrapAdmin(config.BOOTSTRAP_ADMIN_USERNAME, config.BOOTSTRAP_ADMIN_PASSWORD);
@@ -193,6 +230,7 @@ export async function buildApp(config: AppConfig, opts: BuildOptions = {}): Prom
   await mediaRoutes(app, ctx, whep);
   await playbackRoutes(app, ctx, whep);
   await ptzRoutes(app, ctx);
+  await alertRoutes(app, ctx);
   await edgeRoutes(app, ctx);
   await systemRoutes(app, ctx, proxy);
 
@@ -212,6 +250,18 @@ export async function buildApp(config: AppConfig, opts: BuildOptions = {}): Prom
   const purge = setInterval(() => void auth.purgeExpiredSessions().catch(() => undefined), 3600_000);
   purge.unref();
 
+  // Alert retention: once shortly after start, then daily.
+  const purgeAlerts = () =>
+    void alerts
+      .purgeOlderThan(config.ALERT_RETENTION_DAYS)
+      .then((n) => n && app.log.info({ deleted: n }, 'purged old alerts'))
+      .catch((err) => app.log.warn({ err: (err as Error).message }, 'alert retention failed'));
+  const retentionTimer = setInterval(purgeAlerts, 24 * 3600_000);
+  retentionTimer.unref();
+  const retentionFirst = setTimeout(purgeAlerts, 60_000);
+  retentionFirst.unref();
+  if (!opts.disableEventWatch) void events.start().catch((err) => app.log.warn({ err: (err as Error).message }, 'starting event watches failed'));
+
   return {
     app,
     ctx,
@@ -219,6 +269,9 @@ export async function buildApp(config: AppConfig, opts: BuildOptions = {}): Prom
     runtime,
     async close() {
       clearInterval(purge);
+      clearInterval(retentionTimer);
+      clearTimeout(retentionFirst);
+      alerts.closeAllStreams();
       health.stop();
       await app.close();
       await playback.close();

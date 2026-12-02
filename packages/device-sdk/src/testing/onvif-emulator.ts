@@ -58,6 +58,8 @@ export interface EmulatorConfig {
   vendorApi: 'none' | 'dahua' | 'hikvision';
   /** Device time zone offset for vendor APIs (device wall clock = UTC + clockOffset + tz). */
   tzOffsetMs: number;
+  /** Dahua `eventManager.cgi?action=attach` heartbeat interval. */
+  eventHeartbeatMs: number;
 }
 
 export interface RunningEmulator {
@@ -67,8 +69,19 @@ export interface RunningEmulator {
   requests: { action: string; authenticated: boolean; path: string }[];
   /** PTZ commands received (ONVIF SOAP requests and Dahua ptz.cgi queries), in order. */
   ptzCalls: { via: 'onvif' | 'dahua'; op: string; params: Record<string, string> }[];
+  /** Dahua event stream: push one event record to every attached `eventManager.cgi` client. */
+  emitDahuaEvent(e: { code: string; action: 'Start' | 'Stop' | 'Pulse'; index: number; data?: unknown }): void;
+  /** Number of currently attached Dahua event clients. */
+  dahuaEventClients(): number;
+  /** Close all attached Dahua event streams (simulates a dropped connection). */
+  dropDahuaEventStreams(): void;
+  /** Stop answering heartbeats/events on attached streams (simulates a hung device). */
+  freezeDahuaEventStreams(): void;
   close(): Promise<void>;
 }
+
+/** Smallest valid-looking JPEG (SOI ... EOI) served by the emulated snapshot.cgi. */
+export const EMULATOR_JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0xff, 0xd9]);
 
 const NS = `xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tt="http://www.onvif.org/ver10/schema" xmlns:tds="http://www.onvif.org/ver10/device/wsdl" xmlns:trt="http://www.onvif.org/ver10/media/wsdl" xmlns:tr2="http://www.onvif.org/ver20/media/wsdl" xmlns:tse="http://www.onvif.org/ver10/search/wsdl" xmlns:trp="http://www.onvif.org/ver10/replay/wsdl" xmlns:trc="http://www.onvif.org/ver10/recording/wsdl" xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl" xmlns:ter="http://www.onvif.org/ver10/error" xmlns:wsnt="http://docs.oasis-open.org/wsn/b-2" xmlns:tns1="http://www.onvif.org/ver10/topics"`;
 
@@ -105,6 +118,7 @@ export const DEFAULT_EMULATOR_CONFIG: EmulatorConfig = {
   onvif: true,
   vendorApi: 'none',
   tzOffsetMs: 0,
+  eventHeartbeatMs: 5000,
 };
 
 export async function startOnvifEmulator(
@@ -433,8 +447,13 @@ export async function startOnvifEmulator(
     config,
     requests,
     ptzCalls,
+    emitDahuaEvent: (e) => vendor.emit(e),
+    dahuaEventClients: () => vendor.eventClients.size,
+    dropDahuaEventStreams: () => vendor.dropStreams(),
+    freezeDahuaEventStreams: () => vendor.freeze(),
     close: () =>
       new Promise<void>((resolve) => {
+        vendor.dropStreams();
         server.closeAllConnections();
         server.close(() => resolve());
       }),
@@ -470,6 +489,9 @@ function createVendorApi(
   const finders = new Map<string, { channel: number; from: number; to: number; served: boolean }>();
   let finderSeq = 1000;
   const offset = () => deviceWallNow() - Date.now();
+  const eventClients = new Set<{ res: http.ServerResponse; timer: NodeJS.Timeout }>();
+  let frozen = false;
+  const part = (body: string) => `--myboundary\r\nContent-Type: text/plain\r\nContent-Length:${Buffer.byteLength(body)}\r\n\r\n${body}\r\n\r\n`;
 
   const spansFor = (channel: number) =>
     config.recordings.filter((r) => r.channel === channel).flatMap((r) => r.segments ?? [{ start: r.from, end: r.to }]);
@@ -485,7 +507,7 @@ function createVendorApi(
     return expected === p['response'];
   };
 
-  return (req: http.IncomingMessage, res: http.ServerResponse) => {
+  const handler = (req: http.IncomingMessage, res: http.ServerResponse) => {
     const chunks: Buffer[] = [];
     req.on('data', (c: Buffer) => chunks.push(c));
     req.on('end', () => {
@@ -575,6 +597,28 @@ function createVendorApi(
             }
             return text('OK\r\n');
           }
+          case '/cgi-bin/eventManager.cgi?attach': {
+            res.writeHead(200, { 'Content-Type': 'multipart/x-mixed-replace; boundary=myboundary', 'Cache-Control': 'no-cache', Connection: 'close' });
+            res.write(part('Heartbeat'));
+            const client = {
+              res,
+              timer: setInterval(() => {
+                if (!frozen) res.write(part('Heartbeat'));
+              }, config.eventHeartbeatMs),
+            };
+            eventClients.add(client);
+            res.on('close', () => {
+              clearInterval(client.timer);
+              eventClients.delete(client);
+            });
+            return;
+          }
+          case '/cgi-bin/snapshot.cgi?null': {
+            const ch = Number(url.searchParams.get('channel'));
+            if (!Number.isInteger(ch) || ch < 1 || ch > config.channels) return text('Error\r\nBad Request!\r\n', 400);
+            res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': EMULATOR_JPEG.length });
+            return void res.end(EMULATOR_JPEG);
+          }
           case '/cgi-bin/mediaFileFind.cgi?close':
           case '/cgi-bin/mediaFileFind.cgi?destroy':
             return text('OK\r\n');
@@ -613,4 +657,21 @@ function createVendorApi(
       return xmlRes('<ResponseStatus><statusCode>4</statusCode><statusString>Invalid Operation</statusString></ResponseStatus>', 404);
     });
   };
+  return Object.assign(handler, {
+    eventClients,
+    emit(e: { code: string; action: 'Start' | 'Stop' | 'Pulse'; index: number; data?: unknown }) {
+      const body = `Code=${e.code};action=${e.action};index=${e.index}${e.data !== undefined ? `;data=${JSON.stringify(e.data, null, 1)}` : ''}`;
+      for (const c of eventClients) c.res.write(part(body));
+    },
+    dropStreams() {
+      for (const c of [...eventClients]) {
+        clearInterval(c.timer);
+        c.res.destroy();
+      }
+      eventClients.clear();
+    },
+    freeze() {
+      frozen = true;
+    },
+  });
 }

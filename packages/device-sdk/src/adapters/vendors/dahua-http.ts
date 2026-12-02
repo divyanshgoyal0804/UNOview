@@ -1,4 +1,5 @@
-import type { AdapterContext, DeviceAdapter, PlaybackRequest, PtzController } from '../adapter.js';
+import type { AdapterContext, DeviceAdapter, EventStream, PlaybackRequest, PtzController } from '../adapter.js';
+import { DahuaEvents } from './dahua-events.js';
 import { DahuaPtz, dahuaChannelHasPtz } from './dahua-ptz.js';
 import { DeviceHttpClient, parseKeyValueLines } from '../../http/digest-client.js';
 import { normalizeDeviceMediaUri } from '../../security/network-policy.js';
@@ -302,6 +303,7 @@ export class DahuaHttpAdapter extends VendorChannelAdapter {
   private readonly api: DahuaApi;
   private readonly http: DeviceHttpClient;
   readonly ptz: PtzController;
+  readonly events: EventStream;
   private ptzProfiles: Promise<MediaProfile[]> | null = null;
 
   constructor(target: DeviceConnectionTarget, ctx: AdapterContext) {
@@ -309,6 +311,7 @@ export class DahuaHttpAdapter extends VendorChannelAdapter {
     this.http = new DeviceHttpClient(target.deviceServiceUrl, target.credentials.username, target.credentials.password, ctx.policy, target.timeoutMs ?? 8000);
     this.api = new DahuaApi(this.http);
     this.ptz = new DahuaPtz(this.http);
+    this.events = new DahuaEvents(this.http);
   }
 
   /** Profiles with best-effort PTZ detection per channel (`getCurrentProtocolCaps`; UNVERIFIED on hardware). */

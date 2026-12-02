@@ -41,6 +41,22 @@ const schema = z.object({
   DEVICE_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60000).default(8000),
   /** Background device health check interval; 0 disables. */
   HEALTH_CHECK_INTERVAL_SEC: z.coerce.number().int().min(0).max(3600).default(60),
+  /** Alerts older than this are deleted (their snapshots with them). */
+  ALERT_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(30),
+  /** Heartbeat comment interval on GET /api/alerts/stream. */
+  ALERT_STREAM_HEARTBEAT_MS: z.coerce.number().int().min(50).max(120_000).default(25_000),
+  /** IANA time zone for rule schedules that do not name one. */
+  SITE_TIMEZONE: z
+    .string()
+    .default('Asia/Kolkata')
+    .refine((tz) => {
+      try {
+        new Intl.DateTimeFormat('en-US', { timeZone: tz });
+        return true;
+      } catch {
+        return false;
+      }
+    }, 'must be an IANA time zone, e.g. Asia/Kolkata'),
   /** Allow GET /api/onvif/discover to run without auth. Never enable in production. */
   DISCOVERY_DEV_UNAUTHENTICATED: bool(false),
 

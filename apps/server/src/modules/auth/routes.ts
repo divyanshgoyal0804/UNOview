@@ -39,7 +39,10 @@ export async function authRoutes(app: FastifyInstance, ctx: AppContext): Promise
 
   app.post('/api/auth/logout', async (req, reply) => {
     const token = req.cookies[SESSION_COOKIE];
-    if (token) await ctx.auth.logout(token);
+    if (token) {
+      await ctx.auth.logout(token);
+      ctx.alerts.closeStreamsForSession(token);
+    }
     reply.clearCookie(SESSION_COOKIE, { path: '/' });
     return { ok: true };
   });

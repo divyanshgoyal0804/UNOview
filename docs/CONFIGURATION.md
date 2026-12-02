@@ -23,6 +23,9 @@ exits with a list of problems if anything is invalid). See `.env.example`.
 | `DEVICE_DENIED_PORTS` | — | Ports never targeted (e.g. `22,5432`). |
 | `DEVICE_TIMEOUT_MS` | `8000` | Per ONVIF / vendor API request. |
 | `HEALTH_CHECK_INTERVAL_SEC` | `60` | Background device health check (one authenticated request per device). `0` disables. Devices with rejected credentials are never retried automatically (NVR account lockout). |
+| `ALERT_RETENTION_DAYS` | `30` | Alerts (and their snapshots) whose last activity is older are deleted daily. |
+| `SITE_TIMEZONE` | `Asia/Kolkata` | IANA zone for rule schedules that do not name one. |
+| `ALERT_STREAM_HEARTBEAT_MS` | `25000` | Comment heartbeat on `GET /api/alerts/stream`; also how often the stream re-checks its session. |
 | `DISCOVERY_DEV_UNAUTHENTICATED` | `false` | Opens `GET /api/onvif/discover` without auth in development only. |
 | `MEDIAMTX_API_URL` | `http://127.0.0.1:9997` | MediaMTX control API (internal). |
 | `MEDIAMTX_WEBRTC_URL` | `http://127.0.0.1:8889` | MediaMTX WHEP endpoint (internal). |

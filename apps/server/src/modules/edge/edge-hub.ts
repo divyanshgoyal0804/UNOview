@@ -8,6 +8,8 @@ import {
   type EdgeMessage,
   type MediaGateway,
   type RpcMethod,
+  type DeviceEvent,
+  type WatchState,
 } from '@unoview/device-sdk';
 import type { FastifyBaseLogger } from 'fastify';
 import type { WebSocket } from 'ws';
@@ -15,8 +17,17 @@ import type { Db } from '../../db/db.js';
 import { randomToken, safeEqual, sha256 } from '../../lib/crypto.js';
 import { notFound, unavailable } from '../../lib/errors.js';
 import { EdgeMediaGateway } from '../media/edge-media-gateway.js';
+import { parseDeviceEvent } from '../alerts/event-schema.js';
 
 const TIMEOUTS: Partial<Record<RpcMethod, number>> = { discover: 25_000, probe: 90_000, searchRecordings: 90_000 };
+
+/** What central does with edge-originated messages (wired to the EventService in app.ts). */
+export interface EdgeEventSink {
+  onEvent(siteId: string, event: DeviceEvent): void;
+  onWatchState(siteId: string, deviceKey: string, state: WatchState, message?: string): void;
+  /** The agent said hello (connected and protocol-compatible). */
+  onConnected(siteId: string): void;
+}
 
 interface Pending {
   resolve: (v: unknown) => void;
@@ -39,6 +50,7 @@ export class EdgeConnection {
     private readonly socket: WebSocket,
     private readonly log: FastifyBaseLogger,
     private readonly onClose: () => void,
+    private readonly sink: () => EdgeEventSink | undefined,
   ) {
     this.media = new EdgeMediaGateway((method, params) => this.call(method, params));
     const call = (method: RpcMethod) => (...params: unknown[]) => this.call(method, params);
@@ -62,6 +74,9 @@ export class EdgeConnection {
       ptzRemovePreset: call('ptzRemovePreset') as DeviceGateway['ptzRemovePreset'],
       ptzFocus: call('ptzFocus') as DeviceGateway['ptzFocus'],
       ptzIris: call('ptzIris') as DeviceGateway['ptzIris'],
+      watchEvents: call('watchEvents') as DeviceGateway['watchEvents'],
+      unwatchEvents: call('unwatchEvents') as DeviceGateway['unwatchEvents'],
+      getSnapshot: call('getSnapshot') as DeviceGateway['getSnapshot'],
     };
     socket.on('message', (data) => this.onMessage(String(data)));
     socket.on('pong', () => (this.alive = true));
@@ -106,6 +121,21 @@ export class EdgeConnection {
         return;
       }
       this.hello = msg;
+      this.sink()?.onConnected(this.siteId);
+      return;
+    }
+    // Events/watch states are only trusted after a compatible hello. The site comes from the
+    // authenticated connection, never from the message.
+    if (msg.type === 'event') {
+      if (!this.hello) return;
+      const event = parseDeviceEvent(msg.event);
+      if (event) this.sink()?.onEvent(this.siteId, event);
+      else this.log.warn({ agentId: this.agentId }, 'invalid event from edge agent');
+      return;
+    }
+    if (msg.type === 'watch') {
+      if (!this.hello || typeof msg.key !== 'string') return;
+      this.sink()?.onWatchState(this.siteId, msg.key, msg.state, typeof msg.message === 'string' ? msg.message.slice(0, 300) : undefined);
       return;
     }
     if (msg.type === 'res') {
@@ -134,11 +164,16 @@ export class EdgeConnection {
 
 export class EdgeHub {
   private readonly connections = new Map<string, EdgeConnection>(); // by siteId
+  private sink: EdgeEventSink | undefined;
 
   constructor(
     private readonly db: Db,
     private readonly log: FastifyBaseLogger,
   ) {}
+
+  setEventSink(sink: EdgeEventSink): void {
+    this.sink = sink;
+  }
 
   /** Create (or rotate) the agent credential for an edge site. The token is returned once. */
   async provision(siteId: string, name: string): Promise<{ agentId: string; token: string }> {
@@ -174,7 +209,7 @@ export class EdgeHub {
     const conn = new EdgeConnection(agentId, siteId, socket, this.log, () => {
       if (this.connections.get(siteId) === conn) this.connections.delete(siteId);
       this.log.info({ agentId, siteId }, 'edge agent disconnected');
-    });
+    }, () => this.sink);
     this.connections.set(siteId, conn);
     this.log.info({ agentId, siteId, remoteIp }, 'edge agent connected');
     void this.db.query('UPDATE edge_agents SET last_seen_at = now() WHERE id = $1', [agentId]);

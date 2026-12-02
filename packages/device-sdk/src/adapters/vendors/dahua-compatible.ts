@@ -1,4 +1,5 @@
-import type { AdapterContext, PlaybackRequest, PtzController } from '../adapter.js';
+import type { AdapterContext, EventStream, PlaybackRequest, PtzController } from '../adapter.js';
+import { DahuaEvents } from './dahua-events.js';
 import { DahuaPtz } from './dahua-ptz.js';
 import { DeviceHttpClient } from '../../http/digest-client.js';
 import { OnvifAdapter } from '../onvif/onvif-adapter.js';
@@ -29,12 +30,15 @@ export class DahuaCompatibleAdapter extends OnvifAdapter {
   override readonly id: string = 'dahua-compatible';
   /** Dahua HTTP API on the same host/port as the ONVIF service (used when ONVIF Search/Replay are absent). */
   private readonly dahua: DahuaApi;
+  /** Event stream + snapshots through the Dahua HTTP API (the NVR's own analytics). */
+  readonly events: EventStream;
 
   constructor(target: DeviceConnectionTarget, ctx: AdapterContext) {
     super(target, ctx);
     const origin = new URL(target.deviceServiceUrl).origin + '/';
     const http = new DeviceHttpClient(origin, target.credentials.username, target.credentials.password, ctx.policy, target.timeoutMs ?? 8000);
     this.dahua = new DahuaApi(http);
+    this.events = new DahuaEvents(http);
     // PTZ: the ONVIF PTZ service when the device advertises it, otherwise the Dahua ptz.cgi.
     const onvifPtz = this.ptz;
     const cgi = new DahuaPtz(http);

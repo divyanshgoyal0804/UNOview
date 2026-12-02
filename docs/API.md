@@ -112,6 +112,19 @@ Response:
 | DELETE | `/sites/:id/edge-agent` | revoke + disconnect |
 | GET (WS) | `/edge/connect` | edge agents only: `Authorization: Bearer <agentId>.<secret>` |
 
+## Alerts & rules (D)
+Device events (the NVR's own analytics: person/vehicle, line crossing, intrusion, tamper, video loss, storage) and on-edge analytics are matched against per-site rules and stored as alerts. Alerts are visible to any signed-in user for cameras they may watch live; device-level alerts (storage, login failure) and alerts of deleted cameras are admin-only. Hidden alerts answer 404.
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/alerts` | `?siteId&cameraId&severity&status&from&to&limit(1-200, 50)&cursor` → `{alerts, nextCursor}`, newest `startedAt` first |
+| GET | `/alerts/summary` | last 24 h: `{since, total, unresolved, bySeverity, byStatus}` (permission-filtered) |
+| GET | `/alerts/stream` | SSE: `alert.created` / `alert.updated` with `{reason, alert}`; `: hb` comment every 25 s; ends on logout/session expiry |
+| GET | `/alerts/:id` · `/alerts/:id/snapshot` | snapshot is `image/jpeg`, `Cache-Control: private` |
+| POST | `/alerts/:id/ack` · `/alerts/:id/resolve` | `{alert}`; audited |
+| GET | `/alerts/watchers` | A: state of each device event watch (`connected`, `reconnecting`, `auth_failed`, ...) |
+| GET/POST | `/sites/:siteId/rules` | A. Rule: `{name, enabled, source: device\|analytics, cameraIds: uuid[]\|null, eventKinds[], objectTypes[], geometry: {zone?, line?}\|null, minDwellSec, schedule: {timezone?, windows: [{days:[0-6], start:'HH:MM', end:'HH:MM'}]}, severity: info\|warning\|critical, cooldownSec, notify}` |
+| GET/PATCH/PUT/DELETE | `/sites/:siteId/rules/:ruleId` | A (PATCH and PUT are both partial) |
+
 ## System
 | Method | Path | Role |
 |---|---|---|

@@ -34,6 +34,7 @@ export async function edgeRoutes(app: FastifyInstance, ctx: AppContext): Promise
   app.post('/api/sites', { preHandler: adminOnly }, async (req, reply) => {
     const body = parse(z.object({ name: z.string().trim().min(1).max(128), mode: z.enum(['local', 'edge']) }), req.body);
     const { rows } = await ctx.db.query('INSERT INTO sites (name, mode) VALUES ($1, $2) RETURNING id', [body.name, body.mode]);
+    await ctx.rules.seedDefaults(rows[0].id);
     await audit(ctx.db, { userId: requireUser(req).id, action: 'site.create', target: rows[0].id, ip: req.ip });
     return reply.code(201).send({ site: { id: rows[0].id, ...body } });
   });

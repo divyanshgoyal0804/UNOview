@@ -19,3 +19,6 @@ export * from './adapters/vendors/hikvision-isapi.js';
 export * from './media/mediamtx-client.js';
 export * from './media/media-gateway.js';
 export * from './adapters/vendors/dahua-ptz.js';
+export * from './events/types.js';
+export * from './events/dahua-event-stream.js';
+export * from './adapters/vendors/dahua-events.js';
