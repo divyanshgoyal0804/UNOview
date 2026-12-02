@@ -157,6 +157,59 @@ describe('VAPID keys and subscriptions API', () => {
   });
 });
 
+describe('subscriptions end with the session that created them', () => {
+  const countFor = async (userId: string) => (await s.built.ctx.db.query('SELECT count(*)::int AS n FROM push_subscriptions WHERE user_id = $1', [userId])).rows[0].n as number;
+  // Through the service, not HTTP: the login route is rate limited.
+  const svcLogin = async (u: string, p: string) => `uv_session=${(await s.built.ctx.auth.login(u, p, {}))!.token}`;
+  const fresh = async (name: string) => {
+    await inject('POST', '/api/users', cookies.admin, { username: name, password: `${name}-password-1`, role: 'operator' });
+    const id = (await inject('GET', '/api/users', cookies.admin)).json().users.find((u: any) => u.username === name).id as string;
+    return { id, cookie: await svcLogin(name, `${name}-password-1`) };
+  };
+  const sub = (cookie: string, n: string) => inject('POST', '/api/push/subscriptions', cookie, { endpoint: `https://push.example.test/send/sess-${n}`, keys: subKeys() });
+
+  afterAll(async () => {
+    await s.built.ctx.db.query("DELETE FROM users WHERE username LIKE 'sess%'");
+  });
+
+  it('deletes the subscription on logout, but not another session’s', async () => {
+    const u = await fresh('sess1');
+    const second = await svcLogin('sess1', 'sess1-password-1');
+    expect((await sub(u.cookie, 'a')).statusCode).toBe(201);
+    expect((await sub(second, 'b')).statusCode).toBe(201);
+    await inject('POST', '/api/auth/logout', u.cookie);
+    expect(await countFor(u.id)).toBe(1);
+    await inject('POST', '/api/auth/logout', second);
+    expect(await countFor(u.id)).toBe(0);
+  });
+
+  it('deletes them when the user is disabled or their password is reset, and when expired sessions are purged', async () => {
+    const u = await fresh('sess2');
+    await sub(u.cookie, 'c');
+    await inject('PATCH', `/api/users/${u.id}`, cookies.admin, { password: 'new-password-123' });
+    expect(await countFor(u.id)).toBe(0);
+    const c2 = await svcLogin('sess2', 'new-password-123');
+    await sub(c2, 'd');
+    await inject('PATCH', `/api/users/${u.id}`, cookies.admin, { disabled: true });
+    expect(await countFor(u.id)).toBe(0);
+    await inject('PATCH', `/api/users/${u.id}`, cookies.admin, { disabled: false });
+    const c3 = await svcLogin('sess2', 'new-password-123');
+    await sub(c3, 'e');
+    await s.built.ctx.db.query("UPDATE sessions SET expires_at = now() - interval '1 minute' WHERE user_id = $1", [u.id]);
+    await s.built.ctx.auth.purgeExpiredSessions();
+    expect(await countFor(u.id)).toBe(0);
+  });
+
+  it('moves a re-registered endpoint to the newest session', async () => {
+    const u = await fresh('sess3');
+    const second = await svcLogin('sess3', 'sess3-password-1');
+    await sub(u.cookie, 'f');
+    await sub(second, 'f'); // same endpoint
+    await inject('POST', '/api/auth/logout', u.cookie);
+    expect(await countFor(u.id)).toBe(1);
+  });
+});
+
 describe('notification settings API', () => {
   it('returns defaults, round-trips, and only offers cameras the user may watch', async () => {
     const d = (await inject('GET', '/api/push/settings', cookies.viewer)).json();

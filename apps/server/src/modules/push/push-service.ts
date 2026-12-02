@@ -174,17 +174,17 @@ export class PushService {
 
   // ---------------- subscriptions ----------------
 
-  async upsertSubscription(userId: string, input: z.infer<typeof subscriptionSchema>, userAgent: string | undefined): Promise<{ id: string; label: string }> {
+  async upsertSubscription(userId: string, sessionHash: string, input: z.infer<typeof subscriptionSchema>, userAgent: string | undefined): Promise<{ id: string; label: string }> {
     const problem = validateEndpoint(input.endpoint);
     if (problem) throw badRequest(problem);
     if (!validKeys(input.keys.p256dh, input.keys.auth)) throw badRequest('invalid subscription keys');
     const label = deviceLabel(userAgent);
     // The endpoint is unique per browser install; if it moves to another account (shared device), it follows the latest sign-in.
     const { rows } = await this.deps.db.query(
-      `INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth, label) VALUES ($1, $2, $3, $4, $5)
-       ON CONFLICT (endpoint) DO UPDATE SET user_id = EXCLUDED.user_id, p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth, label = EXCLUDED.label, last_error = NULL
+      `INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth, label, session_hash) VALUES ($1, $2, $3, $4, $5, $6)
+       ON CONFLICT (endpoint) DO UPDATE SET user_id = EXCLUDED.user_id, session_hash = EXCLUDED.session_hash, p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth, label = EXCLUDED.label, last_error = NULL
        RETURNING id`,
-      [userId, input.endpoint, input.keys.p256dh, input.keys.auth, label],
+      [userId, input.endpoint, input.keys.p256dh, input.keys.auth, label, sessionHash],
     );
     return { id: rows[0].id, label };
   }

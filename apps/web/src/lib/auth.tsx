@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { api, setUnauthorizedHandler, type User } from './api';
+import { disablePush } from './push';
 
 interface AuthState {
   user: User | null;
@@ -29,6 +30,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = useCallback(async () => {
+    // This device must stop receiving alerts for the account being signed out. Best effort: the server also drops it with the session.
+    await Promise.race([disablePush().catch(() => undefined), new Promise((r) => setTimeout(r, 3000))]);
     await api.logout().catch(() => undefined);
     setUser(null);
   }, []);

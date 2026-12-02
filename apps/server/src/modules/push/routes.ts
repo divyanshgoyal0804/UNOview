@@ -1,7 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { AppContext } from '../../context.js';
-import { authenticated, parse, requireUser } from '../../http.js';
+import { authenticated, parse, requireUser, SESSION_COOKIE } from '../../http.js';
+import { sha256 } from '../../lib/crypto.js';
 import { notFound } from '../../lib/errors.js';
 import { settingsSchema, subscriptionSchema } from './push-service.js';
 
@@ -14,7 +15,7 @@ export async function pushRoutes(app: FastifyInstance, ctx: AppContext): Promise
 
   app.post('/api/push/subscriptions', { preHandler: authenticated }, async (req, reply) => {
     const body = parse(subscriptionSchema, req.body);
-    const sub = await push.upsertSubscription(requireUser(req).id, body, req.headers['user-agent']);
+    const sub = await push.upsertSubscription(requireUser(req).id, sha256(req.cookies[SESSION_COOKIE] ?? ''), body, req.headers['user-agent']);
     return reply.code(201).send({ subscription: sub });
   });
 
