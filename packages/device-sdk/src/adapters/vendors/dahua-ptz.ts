@@ -15,6 +15,10 @@ export function dahuaMoveCode(v: PtzVelocity): string | null {
   return null;
 }
 
+const MOVE_CODES = ['Up', 'Down', 'Left', 'Right', 'LeftUp', 'RightUp', 'LeftDown', 'RightDown', 'ZoomTele', 'ZoomWide'];
+const FOCUS_CODES = ['FocusNear', 'FocusFar'];
+const IRIS_CODES = ['IrisLarge', 'IrisSmall'];
+
 export function dahuaSpeed(v: PtzVelocity, explicit?: number): number {
   const raw = explicit ?? 1 + 7 * Math.max(Math.abs(v.pan), Math.abs(v.tilt), Math.abs(v.zoom));
   return Math.min(8, Math.max(1, Math.round(raw)));
@@ -87,7 +91,23 @@ export class DahuaPtz implements PtzController {
       const cur = this.active.get(key);
       this.active.delete(key);
       if (cur) await this.stopCode(channel, cur.code);
+      else await this.stopAll(channel, MOVE_CODES); // nothing tracked (fresh adapter): stop every motion code
     });
+  }
+
+  /** Send stop for each code, ignoring individual failures; throw only if every one failed. */
+  private async stopAll(channel: number, codes: string[]): Promise<void> {
+    let ok = 0;
+    let last: unknown;
+    for (const code of codes) {
+      try {
+        await this.stopCode(channel, code);
+        ok++;
+      } catch (err) {
+        last = err;
+      }
+    }
+    if (!ok) throw last;
   }
 
   async getPresets(target: PtzTarget): Promise<PtzPreset[]> {
@@ -147,6 +167,8 @@ export class DahuaPtz implements PtzController {
       if (cur) {
         this.active.delete(key);
         await this.stopCode(channel, cur.code);
+      } else if (!code) {
+        await this.stopAll(channel, kind === 'focus' ? FOCUS_CODES : IRIS_CODES);
       }
       if (code) {
         await this.start(channel, code, 4);

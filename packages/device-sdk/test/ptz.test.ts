@@ -117,6 +117,18 @@ describe('Dahua ptz.cgi (dahua-http)', () => {
     expect(emu!.ptzCalls.map((c) => `${c.op}:${c.params['code']}`)).toEqual(['start:FocusNear', 'stop:FocusNear', 'start:IrisLarge', 'stop:IrisLarge']);
   });
 
+  it('stop on a fresh adapter (nothing tracked) sends every motion stop code; focus/iris stop likewise', async () => {
+    const a = await make();
+    await a.ptz.stop({ channel: 2 });
+    expect(emu!.ptzCalls.map((c) => `${c.op}:${c.params['code']}:${c.params['channel']}`)).toEqual(
+      ['Up', 'Down', 'Left', 'Right', 'LeftUp', 'RightUp', 'LeftDown', 'RightDown', 'ZoomTele', 'ZoomWide'].map((c) => `stop:${c}:2`),
+    );
+    emu!.ptzCalls.length = 0;
+    await a.ptz.focus({ channel: 2 }, 'stop');
+    await a.ptz.iris({ channel: 2 }, 'stop');
+    expect(emu!.ptzCalls.map((c) => c.params['code'])).toEqual(['FocusNear', 'FocusFar', 'IrisLarge', 'IrisSmall']);
+  });
+
   it('detects PTZ per channel best-effort during probe', async () => {
     emu = await startOnvifEmulator({ onvif: false, vendorApi: 'dahua', kind: 'nvr', channels: 2, ptz: true });
     const report = await probeDevice(new AdapterRegistry(), { deviceServiceUrl: base(emu), credentials: creds }, ctx, { adapterId: 'dahua-http' });
