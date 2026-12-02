@@ -6,6 +6,7 @@ import {
   encodeMessage,
   rpcError,
   type DeviceEvent,
+  type AnalyticsRpcHandler,
   type DeviceGateway,
   type MediaGateway,
   type WatchState,
@@ -22,6 +23,8 @@ export interface EdgeAgentOptions {
   gateway: DeviceGateway;
   /** MediaMTX running on this machine; serves WebRTC for this site. Media RPCs are refused when absent. */
   media?: MediaGateway;
+  /** Handles the `setAnalyticsConfig` RPC (on-edge analytics). Refused with NOT_SUPPORTED when absent. */
+  analytics?: AnalyticsRpcHandler;
   version?: string;
   /** Pin the central server's TLS certificate authority (PEM). */
   ca?: string;
@@ -129,7 +132,7 @@ export class EdgeAgent {
     }
     if (msg.type !== 'req') return;
     try {
-      const result = await dispatchRpc(this.opts.gateway, msg.method, msg.params, this.opts.media);
+      const result = await dispatchRpc(this.opts.gateway, msg.method, msg.params, this.opts.media, this.opts.analytics);
       ws.send(encodeMessage({ type: 'res', id: msg.id, ok: true, result: result ?? null }));
     } catch (err) {
       ws.send(encodeMessage({ type: 'res', id: msg.id, ok: false, error: rpcError(err) }));

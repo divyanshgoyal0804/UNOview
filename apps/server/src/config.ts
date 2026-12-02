@@ -41,6 +41,10 @@ const schema = z.object({
   DEVICE_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60000).default(8000),
   /** Background device health check interval; 0 disables. */
   HEALTH_CHECK_INTERVAL_SEC: z.coerce.number().int().min(0).max(3600).default(60),
+  /** On-edge analytics: frames per second analysed per camera (the edge clamps to 1..5). */
+  ANALYTICS_FPS: z.coerce.number().min(1).max(5).default(2),
+  /** On-edge analytics: changed-pixel ratio above which the detector runs (otherwise every 5 s). */
+  ANALYTICS_MOTION_THRESHOLD: z.coerce.number().min(0).max(1).default(0.01),
   /** Alerts older than this are deleted (their snapshots with them). */
   ALERT_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(30),
   /** Heartbeat comment interval on GET /api/alerts/stream. */

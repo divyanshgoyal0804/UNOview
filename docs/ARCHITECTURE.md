@@ -105,6 +105,11 @@ Playback can come from a different device than live view
   per-site token (`<agentId>.<secret>`, SHA-256 hash stored). No inbound ports at the customer site.
 * Central → edge calls are JSON-RPC over that socket; the agent executes them
   with the same `DeviceRuntime` used locally (`DeviceGateway` interface).
+* On-edge analytics (`apps/edge-agent/src/analytics/`): central pushes `setAnalyticsConfig`
+  (enabled analytics rules x cameras, with device refs) on connect and on every rule/device change. Per camera:
+  FFmpeg (reads a loopback RTSP proxy session; 640 px, 2 fps, rgb24) -> motion gate -> one shared YOLOX-s
+  (onnxruntime, CPU) -> IoU tracker -> zone / line / dwell / schedule evaluation -> `DeviceEvent{source:'analytics'}`
+  with an annotated JPEG -> the same central rule engine, cooldown and notifications as device events.
 * Media (prototype): the edge's RTSP proxy advertises its VPN address
   (e.g. Tailscale `100.x`), and central MediaMTX pulls from it. Camera RTSP ports
   are never exposed; only the edge proxy port is reachable, over the VPN, and

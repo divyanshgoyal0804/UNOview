@@ -22,3 +22,5 @@ export * from './adapters/vendors/dahua-ptz.js';
 export * from './events/types.js';
 export * from './events/dahua-event-stream.js';
 export * from './adapters/vendors/dahua-events.js';
+export * from './analytics/schedule.js';
+export * from './analytics/config.js';

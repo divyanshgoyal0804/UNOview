@@ -9,6 +9,9 @@
 set -euo pipefail
 
 MEDIAMTX_VERSION="1.21.4"   # keep in sync with docker-compose.yml
+# On-edge analytics model: YOLOX-s ONNX (Apache-2.0), official Megvii-BaseDetection/YOLOX release asset.
+YOLOX_URL="https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_s.onnx"
+YOLOX_SHA256="c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 DIR="${EDGE_HOME:-$ROOT/.edge}"
 ENV_FILE="$ROOT/.env.edge"
@@ -49,6 +52,31 @@ if [ ! -x "$BIN" ] || ! "$BIN" --version 2>/dev/null | grep -q "$MEDIAMTX_VERSIO
   fi
   tar -xzf "$tmp/$archive" -C "$tmp" mediamtx
   install -m 755 "$tmp/mediamtx" "$BIN"
+fi
+
+# --- On-edge analytics: model (SHA-256 verified) and FFmpeg. Analytics switches itself off, with a log line, if either is missing.
+MODEL="$ROOT/models/yolox_s.onnx"
+sha256_of() { if command -v shasum >/dev/null; then shasum -a 256 "$1" | cut -d' ' -f1; else sha256sum "$1" | cut -d' ' -f1; fi; }
+mkdir -p "$ROOT/models"
+if [ ! -f "$MODEL" ] || [ "$(sha256_of "$MODEL")" != "$YOLOX_SHA256" ]; then
+  echo "Downloading the YOLOX-s analytics model (~36 MB)..."
+  mtmp="$(mktemp)"
+  if curl -fsSL "$YOLOX_URL" -o "$mtmp" && [ "$(sha256_of "$mtmp")" = "$YOLOX_SHA256" ]; then
+    install -m 644 "$mtmp" "$MODEL"
+  else
+    echo "warning: could not download/verify the analytics model; analytics will stay off. Expected SHA-256 $YOLOX_SHA256" >&2
+  fi
+  rm -f "$mtmp"
+fi
+if [ -n "${FFMPEG_PATH:-}" ] || command -v ffmpeg >/dev/null; then
+  echo "FFmpeg: ${FFMPEG_PATH:-$(command -v ffmpeg)}"
+elif [ "$os" = darwin ] && command -v brew >/dev/null; then
+  echo "Installing FFmpeg with Homebrew..."
+  brew install ffmpeg || echo "warning: brew install ffmpeg failed; analytics will stay off until FFmpeg is installed" >&2
+else
+  echo "warning: FFmpeg not found; on-edge analytics will stay off." >&2
+  if [ "$os" = darwin ]; then echo "         Install it with:  brew install ffmpeg" >&2
+  else echo "         Install it with:  sudo apt install ffmpeg   (or your distribution's package), or set FFMPEG_PATH" >&2; fi
 fi
 
 if [ ! -f "$ENV_FILE" ]; then

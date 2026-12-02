@@ -8,6 +8,8 @@ import {
   type EdgeMessage,
   type MediaGateway,
   type RpcMethod,
+  type AnalyticsConfig,
+  type AnalyticsStatus,
   type DeviceEvent,
   type WatchState,
 } from '@unoview/device-sdk';
@@ -149,6 +151,11 @@ export class EdgeConnection {
     // Edge agents may not send requests to the central service.
   }
 
+  /** Push the analytics configuration (credentials inside; the socket is the authenticated WSS). */
+  setAnalyticsConfig(config: AnalyticsConfig): Promise<AnalyticsStatus> {
+    return this.call('setAnalyticsConfig', [config]);
+  }
+
   call(method: RpcMethod, params: unknown[]): Promise<any> {
     const id = randomBytes(8).toString('hex');
     return new Promise((resolve, reject) => {
@@ -237,6 +244,13 @@ export class EdgeHub {
     const conn = this.connections.get(siteId);
     if (!conn) throw unavailable('the edge agent for this site is offline');
     return conn.media;
+  }
+
+  /** Send analytics config to the site's agent. Rejects when offline or the agent has no analytics module. */
+  setAnalyticsConfig(siteId: string, config: AnalyticsConfig): Promise<AnalyticsStatus> {
+    const conn = this.connections.get(siteId);
+    if (!conn) return Promise.reject(unavailable('the edge agent for this site is offline'));
+    return conn.setAnalyticsConfig(config);
   }
 
   isOnline(siteId: string): boolean {

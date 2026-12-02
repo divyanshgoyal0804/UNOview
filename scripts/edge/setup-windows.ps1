@@ -13,6 +13,9 @@ so browsers can reach WebRTC ICE on UDP/TCP 8189. No secrets are stored in this 
 $ErrorActionPreference = 'Stop'
 
 $MediaMtxVersion = '1.21.4'   # keep in sync with docker-compose.yml
+# On-edge analytics model: YOLOX-s ONNX (Apache-2.0), official Megvii-BaseDetection/YOLOX release asset.
+$YoloxUrl = 'https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_s.onnx'
+$YoloxSha256 = 'c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063'
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $Dir = if ($env:EDGE_HOME) { $env:EDGE_HOME } else { Join-Path $Root '.edge' }
 $EnvFile = Join-Path $Root '.env.edge'
@@ -54,6 +57,41 @@ if (-not (Test-Path $Bin)) {
     Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue
   }
 }
+
+# --- On-edge analytics: model (SHA-256 verified) and FFmpeg. Analytics switches itself off, with a log line, if either is missing.
+$ModelDir = Join-Path $Root 'models'
+$Model = Join-Path $ModelDir 'yolox_s.onnx'
+New-Item -ItemType Directory -Force -Path $ModelDir | Out-Null
+if (-not ((Test-Path $Model) -and ((Get-FileHash $Model -Algorithm SHA256).Hash.ToLower() -eq $YoloxSha256))) {
+  Write-Host 'Downloading the YOLOX-s analytics model (~36 MB)...'
+  $mtmp = [IO.Path]::GetTempFileName()
+  try {
+    Invoke-WebRequest $YoloxUrl -OutFile $mtmp
+    if ((Get-FileHash $mtmp -Algorithm SHA256).Hash.ToLower() -ne $YoloxSha256) { throw 'checksum mismatch' }
+    Move-Item -Force $mtmp $Model
+  } catch {
+    Write-Warning "Could not download/verify the analytics model ($($_.Exception.Message)); analytics will stay off. Expected SHA-256 $YoloxSha256"
+  } finally {
+    Remove-Item -Force $mtmp -ErrorAction SilentlyContinue
+  }
+}
+function Find-Ffmpeg {
+  if ($env:FFMPEG_PATH -and (Test-Path $env:FFMPEG_PATH)) { return $env:FFMPEG_PATH }
+  $cmd = Get-Command ffmpeg -ErrorAction SilentlyContinue
+  if ($cmd) { return $cmd.Source }
+  # winget installs under the user profile and a fresh PATH is only visible to new shells
+  $hit = Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages') -Recurse -Filter ffmpeg.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($hit) { return $hit.FullName }
+  return $null
+}
+$Ffmpeg = Find-Ffmpeg
+if (-not $Ffmpeg -and (Get-Command winget -ErrorAction SilentlyContinue)) {
+  Write-Host 'Installing FFmpeg with winget (Gyan.FFmpeg)...'
+  winget install --id Gyan.FFmpeg -e --accept-package-agreements --accept-source-agreements
+  $Ffmpeg = Find-Ffmpeg
+}
+if ($Ffmpeg) { $env:FFMPEG_PATH = $Ffmpeg; Write-Host "FFmpeg: $Ffmpeg" }
+else { Write-Warning 'FFmpeg not found; on-edge analytics will stay off. Install it with: winget install Gyan.FFmpeg  (then run this script again) or set FFMPEG_PATH.' }
 
 if (-not (Test-Path $EnvFile)) {
   $bytes = New-Object byte[] 24

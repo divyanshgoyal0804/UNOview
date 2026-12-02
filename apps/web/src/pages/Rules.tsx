@@ -353,7 +353,7 @@ function RuleForm({ siteId, siteName, ruleId, initial, cameras }: { siteId: stri
             )}
             <GeometryEditor cameraId={frameCamera || null} value={r.geometry} onChange={(geometry: Geometry | null) => set({ geometry })} />
             <div className="mt-5 max-w-xs">
-              <Field label="Stay at least (seconds)" hint="Only alert when an object remains in the area this long. 0 alerts immediately.">
+              <Field label="Stay at least (seconds)" hint={r.eventKinds.includes('loitering') ? 'Only alert when an object remains in the area this long. Loitering needs at least 30 seconds, whatever you enter here.' : 'Only alert when an object remains in the area this long. 0 alerts immediately.'}>
                 <Input type="number" inputMode="numeric" min={0} max={86400} value={r.minDwellSec} onChange={(e) => set({ minDwellSec: Math.max(0, Math.min(86400, Math.round(Number(e.target.value) || 0))) })} />
               </Field>
             </div>

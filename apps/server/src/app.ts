@@ -27,6 +27,7 @@ import { HealthMonitor } from './modules/devices/health-monitor.js';
 import { deviceRoutes } from './modules/devices/routes.js';
 import { discoveryRoutes } from './modules/discovery/routes.js';
 import { EdgeHub } from './modules/edge/edge-hub.js';
+import { AnalyticsConfigService } from './modules/analytics/analytics-config.js';
 import { edgeRoutes } from './modules/edge/routes.js';
 import { createMediaResolver } from './modules/media/media-resolver.js';
 import { mediaRoutes, WhepRegistry } from './modules/media/routes.js';
@@ -158,14 +159,29 @@ export async function buildApp(config: AppConfig, opts: BuildOptions = {}): Prom
   });
   push.start();
   eventSink.events = events;
+  const analytics = new AnalyticsConfigService({
+    db,
+    devices,
+    rules,
+    edge,
+    log: app.log,
+    fps: config.ANALYTICS_FPS,
+    motionThreshold: config.ANALYTICS_MOTION_THRESHOLD,
+    timezone: config.SITE_TIMEZONE,
+  });
+  rules.onChange = (siteId) => analytics.schedule(siteId);
   devices.onDeviceChanged = ({ deviceId, siteId, kind }) => {
     if (kind === 'removed') void events.removeDevice(deviceId, siteId);
     else void events.syncDevice(deviceId, { reset: true });
+    analytics.schedule(siteId);
   };
   edge.setEventSink({
     onEvent: (siteId, event) => events.ingest(event, { siteId }),
     onWatchState: (_siteId, key, state, message) => events.handleWatchState(key, state, message),
-    onConnected: (siteId) => void events.syncSite(siteId),
+    onConnected: (siteId) => {
+      void events.syncSite(siteId);
+      void analytics.push(siteId);
+    },
   });
 
   const ctx: AppContext = {
@@ -186,6 +202,7 @@ export async function buildApp(config: AppConfig, opts: BuildOptions = {}): Prom
     rules,
     alerts,
     events,
+    analytics,
     push,
     snapshotLinks,
   };
@@ -297,6 +314,7 @@ export async function buildApp(config: AppConfig, opts: BuildOptions = {}): Prom
       clearTimeout(retentionFirst);
       push.stop();
       alerts.closeAllStreams();
+      analytics.stop();
       health.stop();
       await app.close();
       await playback.close();

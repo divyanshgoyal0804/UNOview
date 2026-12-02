@@ -36,7 +36,14 @@ export const RPC_METHODS = [
 ] as const satisfies readonly (keyof DeviceGateway)[];
 
 export type DeviceRpcMethod = (typeof RPC_METHODS)[number];
-export type RpcMethod = DeviceRpcMethod | MediaRpcMethod;
+
+/** Central -> edge only; handled by the edge agent's analytics module, not by a device gateway. */
+export const ANALYTICS_RPC_METHODS = ['setAnalyticsConfig'] as const;
+export type AnalyticsRpcMethod = (typeof ANALYTICS_RPC_METHODS)[number];
+/** Edge-side handler for `setAnalyticsConfig` (validates the untrusted config itself). */
+export type AnalyticsRpcHandler = (config: unknown) => Promise<unknown>;
+
+export type RpcMethod = DeviceRpcMethod | MediaRpcMethod | AnalyticsRpcMethod;
 
 export type EdgeMessage =
   | { type: 'hello'; protocol: number; agentVersion: string; hostname: string; mediaHost: string }
@@ -65,7 +72,12 @@ export function decodeMessage(text: string): EdgeMessage {
 }
 
 /** Execute an RPC request against a local gateway (edge side). */
-export async function dispatchRpc(gateway: DeviceGateway, method: string, params: unknown, media?: MediaGateway): Promise<unknown> {
+export async function dispatchRpc(gateway: DeviceGateway, method: string, params: unknown, media?: MediaGateway, analytics?: AnalyticsRpcHandler): Promise<unknown> {
+  if (method === 'setAnalyticsConfig') {
+    if (!analytics) throw new DeviceError('NOT_SUPPORTED', 'this edge agent has no analytics module');
+    if (!Array.isArray(params)) throw new DeviceError('BAD_RESPONSE', 'RPC params must be an array');
+    return analytics(params[0]);
+  }
   if ((MEDIA_RPC_METHODS as readonly string[]).includes(method)) {
     if (!media) throw new DeviceError('NOT_SUPPORTED', 'this edge agent has no media gateway configured');
     if (!Array.isArray(params)) throw new DeviceError('BAD_RESPONSE', 'RPC params must be an array');

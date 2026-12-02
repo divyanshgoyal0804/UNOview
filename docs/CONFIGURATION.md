@@ -23,6 +23,8 @@ exits with a list of problems if anything is invalid). See `.env.example`.
 | `DEVICE_DENIED_PORTS` | — | Ports never targeted (e.g. `22,5432`). |
 | `DEVICE_TIMEOUT_MS` | `8000` | Per ONVIF / vendor API request. |
 | `HEALTH_CHECK_INTERVAL_SEC` | `60` | Background device health check (one authenticated request per device). `0` disables. Devices with rejected credentials are never retried automatically (NVR account lockout). |
+| `ANALYTICS_FPS` | `2` | On-edge analytics: frames per second analysed per camera (the edge clamps to 1-5). Pushed to edge agents with the analytics config. |
+| `ANALYTICS_MOTION_THRESHOLD` | `0.01` | On-edge analytics: changed-pixel ratio above which the detector runs (otherwise at least every 5 s). |
 | `ALERT_RETENTION_DAYS` | `30` | Alerts (and their snapshots) whose last activity is older are deleted daily. |
 | `SITE_TIMEZONE` | `Asia/Kolkata` | IANA zone for rule schedules that do not name one. |
 | `ALERT_STREAM_HEARTBEAT_MS` | `25000` | Comment heartbeat on `GET /api/alerts/stream`; also how often the stream re-checks its session. |
@@ -56,6 +58,13 @@ Overrides via env (MediaMTX convention):
 | `RTSP_PROXY_ALLOWED_CLIENTS` | any (warns) | Restrict to the central MediaMTX VPN address. |
 | `DEVICE_ALLOWED_CIDRS` / `DEVICE_DENIED_CIDRS` | as server | Device network policy at the site. |
 | `CENTRAL_CA_FILE` | — | PEM CA to pin the central server certificate. |
+| `FFMPEG_PATH` | `ffmpeg` on PATH | FFmpeg used by on-edge analytics (not bundled: install it with the setup script, `winget install Gyan.FFmpeg`, `brew install ffmpeg` or `apt install ffmpeg`). Analytics turns itself off with a log line when it is missing. |
+| `ANALYTICS_MODEL_PATH` | `models/yolox_s.onnx` | YOLOX-s ONNX model (downloaded and SHA-256 verified by the setup scripts; not committed). |
+| `ANALYTICS_SCORE_THRESHOLD` | `0.4` | Detection score threshold (objectness x class score). |
+| `ANALYTICS_THREADS` | `min(4, cores)` | CPU threads for one inference. |
+
+### On-edge analytics
+Analytics rules (rule source "analytics") run on the edge agent only: people and vehicles are detected with YOLOX-s (Apache-2.0, CPU, `onnxruntime-node`) on the camera's sub stream (main stream when there is none), read through a local RTSP proxy session by an FFmpeg child process (camera credentials never appear on a command line). Central pushes the configuration (`setAnalyticsConfig` RPC) when the agent connects and after every rule, camera or device change. One inference runs at a time per process; stale frames are dropped. Every 60 s each camera logs `analytics metrics` (frames read/analysed, average inference ms, events). Sites without an edge agent do not run analytics.
 
 ## Browser ICE (server)
 `WEBRTC_STUN_URLS` (default `stun:stun.l.google.com:19302`), `TURN_URLS`, `TURN_SHARED_SECRET` (coturn `use-auth-secret`, 1 h credentials) back `GET /api/media/ice-servers`. See `docs/REMOTE_ACCESS.md`.
