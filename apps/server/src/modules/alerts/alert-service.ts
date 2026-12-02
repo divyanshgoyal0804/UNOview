@@ -180,7 +180,11 @@ export class AlertService extends EventEmitter {
     return next;
   }
 
-  /** Create an alert, or bump the open one for this (rule, camera) while inside the rule's cooldown. */
+  /**
+   * Create an alert, or bump the one for this (rule, camera) while inside the rule's cooldown.
+   * The cooldown window is fixed from the alert's start (not sliding on last_at): continuous activity
+   * yields one alert + notification per cooldown period instead of a single alert that never ends.
+   */
   async raise(input: RaiseInput): Promise<{ alert: AlertDto; created: boolean }> {
     const key = `${input.rule.id}|${input.cameraId ?? ''}|${input.cameraId ? '' : (input.deviceId ?? '')}`;
     return this.serialize(key, async () => {
@@ -188,7 +192,7 @@ export class AlertService extends EventEmitter {
         const { rows } = await this.db.query(
           `UPDATE alerts SET count = count + 1, last_at = now()
            WHERE id = (SELECT id FROM alerts WHERE rule_id = $1 AND camera_id IS NOT DISTINCT FROM $2 AND ($3::uuid IS NULL OR device_id = $3::uuid)
-                         AND last_at > now() - make_interval(secs => $4) ORDER BY last_at DESC LIMIT 1)
+                         AND started_at > now() - make_interval(secs => $4) ORDER BY started_at DESC LIMIT 1)
            RETURNING id`,
           [input.rule.id, input.cameraId, input.cameraId ? null : input.deviceId, input.rule.cooldownSec],
         );

@@ -120,7 +120,8 @@ describe('events become alerts', () => {
     await waitFor(async () => (await inject('GET', `/api/alerts/${tamperId}`, admin)).json().alert.count === 4);
     expect((await inject('GET', `/api/alerts/${tamperId}`, admin)).json().alert.status).toBe('resolved');
     // Age the alert beyond the 300 s cooldown.
-    await s.built.ctx.db.query("UPDATE alerts SET last_at = now() - interval '10 minutes' WHERE id = $1", [tamperId]);
+    // Only last_at fresh (continuous activity) must not keep the window open: the cooldown runs from started_at.
+    await s.built.ctx.db.query("UPDATE alerts SET started_at = now() - interval '10 minutes', last_at = now() WHERE id = $1", [tamperId]);
     emit('VideoBlind', 1);
     await waitFor(async () => (await alertsOf(admin)).alerts.length === 2);
     const [newest, older] = (await alertsOf(admin)).alerts;
@@ -225,7 +226,9 @@ describe('listing, filters, pagination, acknowledge/resolve', () => {
     expect((await alertsOf(admin, `?cameraId=${cams[0]!.id}`)).alerts).toHaveLength(1);
     expect((await alertsOf(admin, '?severity=info')).alerts).toHaveLength(0);
     expect((await alertsOf(admin, '?severity=critical&status=resolved')).alerts).toHaveLength(1);
-    expect((await alertsOf(admin, `?siteId=${siteId}&from=${new Date(Date.now() - 60_000).toISOString()}`)).alerts.length).toBe(5);
+    // 5 alerts exist; the cooldown test aged one alert's started_at by 10 minutes, so 4 fall inside the last minute.
+    expect((await alertsOf(admin, `?siteId=${siteId}`)).alerts.length).toBe(5);
+    expect((await alertsOf(admin, `?siteId=${siteId}&from=${new Date(Date.now() - 60_000).toISOString()}`)).alerts.length).toBe(4);
     expect((await alertsOf(admin, `?to=${new Date(Date.now() - 3600_000).toISOString()}`)).alerts).toHaveLength(0);
     expect((await inject('GET', '/api/alerts?severity=bogus', admin)).statusCode).toBe(400);
   });

@@ -109,7 +109,7 @@ describe('edge event delivery', () => {
     await waitFor(() => nvr.dahuaEventClients() === 0);
     agent = startAgent();
     await waitFor(() => nvr.dahuaEventClients() === 1); // central asked again on hello
-    await s.built.ctx.db.query("UPDATE alerts SET last_at = now() - interval '1 hour'");
+    await s.built.ctx.db.query("UPDATE alerts SET started_at = now() - interval '1 hour', last_at = now() - interval '1 hour'");
     nvr.emitDahuaEvent({ code: 'VideoBlind', action: 'Start', index: 1 });
     await waitFor(async () => (await alerts()).length === 2);
   });
