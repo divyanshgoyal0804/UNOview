@@ -1,5 +1,6 @@
 import { Onvif } from 'onvif';
-import type { AdapterContext, DeviceAdapter, PlaybackRequest } from '../adapter.js';
+import type { AdapterContext, DeviceAdapter, PlaybackRequest, PtzController } from '../adapter.js';
+import { OnvifPtz } from './onvif-ptz.js';
 import {
   DeviceError,
   type DeviceCapabilities,
@@ -65,6 +66,7 @@ const MAX_SEARCH_PAGES = 20;
 export class OnvifAdapter implements DeviceAdapter {
   readonly id: string = 'onvif';
   protected readonly cam: Onvif;
+  ptz: PtzController;
   protected readonly deviceHost: string;
   private initialized: Promise<void> | null = null;
   protected clockOffsetMs: number | null = null;
@@ -92,6 +94,12 @@ export class OnvifAdapter implements DeviceAdapter {
       autoConnect: false,
     });
     // The library emits 'error'/'warn' events; never let them crash the process.
+    this.ptz = new OnvifPtz({
+      cam: this.cam,
+      ensureReady: () => this.init(),
+      hasPtzService: () => this.has('ptz'),
+      profiles: () => this.getMediaProfiles(),
+    });
     this.cam.on('error', () => undefined);
     this.cam.on('warn', (w: unknown) => this.ctx.log?.('debug', 'onvif warning', { warning: String(w) }));
   }

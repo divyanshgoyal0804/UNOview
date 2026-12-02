@@ -91,7 +91,7 @@ export async function authRoutes(app: FastifyInstance, ctx: AppContext): Promise
     const body = parse(
       z.object({
         permissions: z
-          .array(z.object({ cameraId: z.guid(), canLive: z.boolean(), canPlayback: z.boolean() }))
+          .array(z.object({ cameraId: z.guid(), canLive: z.boolean(), canPlayback: z.boolean(), canPtz: z.boolean().default(false) }))
           .max(10_000),
       }),
       req.body,

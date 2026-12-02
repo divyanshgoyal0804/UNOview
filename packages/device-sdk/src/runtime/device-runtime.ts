@@ -1,16 +1,28 @@
 import { createHash } from 'node:crypto';
-import type { AdapterContext, DeviceAdapter, DeviceProbeReport, PlaybackRequest } from '../adapters/adapter.js';
+import type {
+  AdapterContext,
+  DeviceAdapter,
+  DeviceProbeReport,
+  FocusDirection,
+  IrisDirection,
+  PlaybackRequest,
+  PtzController,
+  PtzPreset,
+  PtzTarget,
+  PtzVelocity,
+} from '../adapters/adapter.js';
 import { AdapterRegistry, probeDevice } from '../adapters/registry.js';
 import { DiscoveryService, type DiscoveryOptions, type DiscoveryResult } from '../discovery/ws-discovery.js';
 import type { NetworkPolicy } from '../security/network-policy.js';
 import { RtspReplayProxy, type ReplaySessionInfo, type ReplaySessionSpec } from '../rtsp/replay-proxy.js';
-import type {
-  DeviceConnectionTarget,
-  PlaybackSource,
-  RecordingSearchQuery,
-  RecordingSearchResult,
-  RecordingSummary,
-  StreamUri,
+import {
+  DeviceError,
+  type DeviceConnectionTarget,
+  type PlaybackSource,
+  type RecordingSearchQuery,
+  type RecordingSearchResult,
+  type RecordingSummary,
+  type StreamUri,
 } from '../types.js';
 
 /** A stored device as the runtime needs it. `key` identifies cache entries. */
@@ -39,7 +51,19 @@ export interface DeviceGateway {
   invalidate(key: string): Promise<void>;
   /** Lightweight authenticated reachability check used by the health monitor. */
   ping(ref: DeviceRef): Promise<{ latencyMs: number }>;
+  /** Continuous move; also the keepalive (the runtime stops the camera if none arrives within PTZ_DEADMAN_MS). */
+  ptzMove(ref: DeviceRef, target: PtzTarget, velocity: PtzVelocity, speed?: number): Promise<void>;
+  ptzStop(ref: DeviceRef, target: PtzTarget): Promise<void>;
+  ptzGetPresets(ref: DeviceRef, target: PtzTarget): Promise<PtzPreset[]>;
+  ptzGotoPreset(ref: DeviceRef, target: PtzTarget, presetToken: string): Promise<void>;
+  ptzSetPreset(ref: DeviceRef, target: PtzTarget, name: string, presetToken?: string): Promise<PtzPreset>;
+  ptzRemovePreset(ref: DeviceRef, target: PtzTarget, presetToken: string): Promise<void>;
+  ptzFocus(ref: DeviceRef, target: PtzTarget, dir: FocusDirection): Promise<void>;
+  ptzIris(ref: DeviceRef, target: PtzTarget, dir: IrisDirection): Promise<void>;
 }
+
+/** A PTZ move/focus/iris command not refreshed within this long is followed by an automatic stop. */
+export const PTZ_DEADMAN_MS = 1500;
 
 export interface DeviceRuntimeOptions {
   policy: NetworkPolicy;
@@ -62,6 +86,8 @@ export class DeviceRuntime implements DeviceGateway {
   private readonly discovery: DiscoveryService;
   private readonly cache = new Map<string, CachedAdapter>();
   private readonly ctx: AdapterContext;
+  /** Dead-man timers keyed by device + channel/profile (+ motion kind). */
+  private readonly deadman = new Map<string, NodeJS.Timeout>();
 
   constructor(private readonly opts: DeviceRuntimeOptions) {
     this.registry = opts.registry ?? new AdapterRegistry();
@@ -134,6 +160,76 @@ export class DeviceRuntime implements DeviceGateway {
     return { latencyMs: Date.now() - started };
   }
 
+  // ---------------- PTZ ----------------
+
+  private ptzOf(a: DeviceAdapter): PtzController {
+    if (!a.ptz) throw new DeviceError('NOT_SUPPORTED', `adapter ${a.id} does not support PTZ`);
+    return a.ptz;
+  }
+
+  private deadmanKey(ref: DeviceRef, target: PtzTarget, kind: 'move' | 'focus' | 'iris'): string {
+    return `${ref.key}|${target.channel}|${target.profileToken ?? ''}|${kind}`;
+  }
+
+  private clearDeadman(key: string): void {
+    const t = this.deadman.get(key);
+    if (t) clearTimeout(t);
+    this.deadman.delete(key);
+  }
+
+  private armDeadman(key: string, stop: () => Promise<void>): void {
+    this.clearDeadman(key);
+    const t = setTimeout(() => {
+      this.deadman.delete(key);
+      stop().catch((err) => this.ctx.log?.('warn', 'PTZ dead-man stop failed', { error: (err as Error).message }));
+    }, PTZ_DEADMAN_MS);
+    t.unref?.();
+    this.deadman.set(key, t);
+  }
+
+  async ptzMove(ref: DeviceRef, target: PtzTarget, velocity: PtzVelocity, speed?: number): Promise<void> {
+    const key = this.deadmanKey(ref, target, 'move');
+    const moving = velocity.pan !== 0 || velocity.tilt !== 0 || velocity.zoom !== 0;
+    if (!moving) return this.ptzStop(ref, target);
+    await this.withAdapter(ref, (a) => this.ptzOf(a).move(target, velocity, speed));
+    this.armDeadman(key, () => this.withAdapter(ref, (a) => this.ptzOf(a).stop(target)));
+  }
+
+  async ptzStop(ref: DeviceRef, target: PtzTarget): Promise<void> {
+    this.clearDeadman(this.deadmanKey(ref, target, 'move'));
+    await this.withAdapter(ref, (a) => this.ptzOf(a).stop(target));
+  }
+
+  ptzGetPresets(ref: DeviceRef, target: PtzTarget): Promise<PtzPreset[]> {
+    return this.withAdapter(ref, (a) => this.ptzOf(a).getPresets(target));
+  }
+
+  ptzGotoPreset(ref: DeviceRef, target: PtzTarget, presetToken: string): Promise<void> {
+    return this.withAdapter(ref, (a) => this.ptzOf(a).gotoPreset(target, presetToken));
+  }
+
+  ptzSetPreset(ref: DeviceRef, target: PtzTarget, name: string, presetToken?: string): Promise<PtzPreset> {
+    return this.withAdapter(ref, (a) => this.ptzOf(a).setPreset(target, name, presetToken));
+  }
+
+  ptzRemovePreset(ref: DeviceRef, target: PtzTarget, presetToken: string): Promise<void> {
+    return this.withAdapter(ref, (a) => this.ptzOf(a).removePreset(target, presetToken));
+  }
+
+  async ptzFocus(ref: DeviceRef, target: PtzTarget, dir: FocusDirection): Promise<void> {
+    const key = this.deadmanKey(ref, target, 'focus');
+    await this.withAdapter(ref, (a) => this.ptzOf(a).focus(target, dir));
+    if (dir === 'stop') this.clearDeadman(key);
+    else this.armDeadman(key, () => this.withAdapter(ref, (a) => this.ptzOf(a).focus(target, 'stop')));
+  }
+
+  async ptzIris(ref: DeviceRef, target: PtzTarget, dir: IrisDirection): Promise<void> {
+    const key = this.deadmanKey(ref, target, 'iris');
+    await this.withAdapter(ref, (a) => this.ptzOf(a).iris(target, dir));
+    if (dir === 'stop') this.clearDeadman(key);
+    else this.armDeadman(key, () => this.withAdapter(ref, (a) => this.ptzOf(a).iris(target, 'stop')));
+  }
+
   async createMediaSession(spec: ReplaySessionSpec): Promise<ReplaySessionInfo> {
     return this.opts.proxy.createSession(spec);
   }
@@ -155,6 +251,8 @@ export class DeviceRuntime implements DeviceGateway {
   }
 
   async close(): Promise<void> {
+    for (const t of this.deadman.values()) clearTimeout(t);
+    this.deadman.clear();
     await Promise.all([...this.cache.keys()].map((k) => this.invalidate(k)));
   }
 }

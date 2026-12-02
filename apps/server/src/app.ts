@@ -25,6 +25,7 @@ import { mediaRoutes, WhepRegistry } from './modules/media/routes.js';
 import { StreamManager } from './modules/media/stream-manager.js';
 import { PlaybackManager } from './modules/playback/playback-manager.js';
 import { playbackRoutes } from './modules/playback/routes.js';
+import { ptzRoutes } from './modules/ptz/routes.js';
 import { systemRoutes } from './modules/system/routes.js';
 
 export interface BuildOptions {
@@ -191,6 +192,7 @@ export async function buildApp(config: AppConfig, opts: BuildOptions = {}): Prom
   await deviceRoutes(app, ctx);
   await mediaRoutes(app, ctx, whep);
   await playbackRoutes(app, ctx, whep);
+  await ptzRoutes(app, ctx);
   await edgeRoutes(app, ctx);
   await systemRoutes(app, ctx, proxy);
 

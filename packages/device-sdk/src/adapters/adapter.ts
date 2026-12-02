@@ -22,6 +22,41 @@ export interface PlaybackRequest {
   end?: Date;
 }
 
+/** Which PTZ unit to drive: a 1-based NVR channel and/or an ONVIF profile token. */
+export interface PtzTarget {
+  channel: number;
+  profileToken?: string;
+}
+
+/** Continuous-move velocity, each axis in [-1, 1] (pan right+, tilt up+, zoom in+). */
+export interface PtzVelocity {
+  pan: number;
+  tilt: number;
+  zoom: number;
+}
+
+export interface PtzPreset {
+  token: string;
+  name: string;
+}
+
+export type FocusDirection = 'near' | 'far' | 'stop';
+export type IrisDirection = 'open' | 'close' | 'stop';
+
+/** PTZ operations. Implementations throw `DeviceError('NOT_SUPPORTED')` for what the device cannot do. */
+export interface PtzController {
+  /** Start/refresh a continuous move. `speed` (1-8) overrides the speed derived from the velocity (Dahua). */
+  move(target: PtzTarget, velocity: PtzVelocity, speed?: number): Promise<void>;
+  stop(target: PtzTarget): Promise<void>;
+  getPresets(target: PtzTarget): Promise<PtzPreset[]>;
+  gotoPreset(target: PtzTarget, presetToken: string): Promise<void>;
+  /** Save the current position. Overwrites `presetToken` when given, otherwise creates a new preset. */
+  setPreset(target: PtzTarget, name: string, presetToken?: string): Promise<PtzPreset>;
+  removePreset(target: PtzTarget, presetToken: string): Promise<void>;
+  focus(target: PtzTarget, dir: FocusDirection): Promise<void>;
+  iris(target: PtzTarget, dir: IrisDirection): Promise<void>;
+}
+
 /**
  * Normalized device adapter. The application only ever talks to devices
  * through this interface, so a proprietary SDK integration (Hikvision ISAPI,
@@ -41,6 +76,8 @@ export interface DeviceAdapter {
   getRecordingSummary(): Promise<RecordingSummary>;
   searchRecordings(query: RecordingSearchQuery): Promise<RecordingSearchResult>;
   getPlaybackSource(request: PlaybackRequest): Promise<PlaybackSource>;
+  /** Present when the adapter can drive PTZ (the device may still lack a PTZ unit). */
+  readonly ptz?: PtzController;
   close(): Promise<void>;
 }
 

@@ -157,11 +157,11 @@ function UsersPanel() {
 
 function PermissionsEditor({ userId, cameras, onDone }: { userId: string; cameras: { id: string; name: string }[]; onDone: () => void }) {
   const perms = useData(() => api.permissions(userId), [userId]);
-  const [draft, setDraft] = useState<Record<string, { canLive: boolean; canPlayback: boolean }> | null>(null);
+  const [draft, setDraft] = useState<Record<string, { canLive: boolean; canPlayback: boolean; canPtz: boolean }> | null>(null);
   const [error, setError] = useState<unknown>(null);
-  const current = draft ?? Object.fromEntries((perms.data?.permissions ?? []).map((p) => [p.cameraId, { canLive: p.canLive, canPlayback: p.canPlayback }]));
-  const toggle = (id: string, key: 'canLive' | 'canPlayback') => {
-    const cur = current[id] ?? { canLive: false, canPlayback: false };
+  const current = draft ?? Object.fromEntries((perms.data?.permissions ?? []).map((p) => [p.cameraId, { canLive: p.canLive, canPlayback: p.canPlayback, canPtz: p.canPtz }]));
+  const toggle = (id: string, key: 'canLive' | 'canPlayback' | 'canPtz') => {
+    const cur = current[id] ?? { canLive: false, canPlayback: false, canPtz: false };
     setDraft({ ...current, [id]: { ...cur, [key]: !cur[key] } });
   };
   const save = async () => {
@@ -169,7 +169,7 @@ function PermissionsEditor({ userId, cameras, onDone }: { userId: string; camera
       await api.setPermissions(
         userId,
         Object.entries(current)
-          .filter(([, v]) => v.canLive || v.canPlayback)
+          .filter(([, v]) => v.canLive || v.canPlayback || v.canPtz)
           .map(([cameraId, v]) => ({ cameraId, ...v })),
       );
       onDone();
@@ -182,10 +182,11 @@ function PermissionsEditor({ userId, cameras, onDone }: { userId: string; camera
       <h3 className="mb-2 text-[13px] font-semibold">Camera access</h3>
       <ul className="max-h-64 space-y-1 overflow-auto text-[13px]">
         {cameras.map((c) => (
-          <li key={c.id} className="grid grid-cols-[1fr_6rem_6rem] items-center">
+          <li key={c.id} className="grid grid-cols-[1fr_6rem_6rem_6rem] items-center">
             <span className="truncate">{c.name}</span>
             <label className="flex items-center gap-1.5"><input type="checkbox" checked={current[c.id]?.canLive ?? false} onChange={() => toggle(c.id, 'canLive')} className="accent-[#79b4f2]" /> Live</label>
             <label className="flex items-center gap-1.5"><input type="checkbox" checked={current[c.id]?.canPlayback ?? false} onChange={() => toggle(c.id, 'canPlayback')} className="accent-[#79b4f2]" /> Playback</label>
+            <label className="flex items-center gap-1.5"><input type="checkbox" checked={current[c.id]?.canPtz ?? false} onChange={() => toggle(c.id, 'canPtz')} className="accent-[#79b4f2]" /> PTZ</label>
           </li>
         ))}
       </ul>

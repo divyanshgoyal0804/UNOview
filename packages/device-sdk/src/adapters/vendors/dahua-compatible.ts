@@ -1,4 +1,5 @@
-import type { AdapterContext, PlaybackRequest } from '../adapter.js';
+import type { AdapterContext, PlaybackRequest, PtzController } from '../adapter.js';
+import { DahuaPtz } from './dahua-ptz.js';
 import { DeviceHttpClient } from '../../http/digest-client.js';
 import { OnvifAdapter } from '../onvif/onvif-adapter.js';
 import {
@@ -32,7 +33,25 @@ export class DahuaCompatibleAdapter extends OnvifAdapter {
   constructor(target: DeviceConnectionTarget, ctx: AdapterContext) {
     super(target, ctx);
     const origin = new URL(target.deviceServiceUrl).origin + '/';
-    this.dahua = new DahuaApi(new DeviceHttpClient(origin, target.credentials.username, target.credentials.password, ctx.policy, target.timeoutMs ?? 8000));
+    const http = new DeviceHttpClient(origin, target.credentials.username, target.credentials.password, ctx.policy, target.timeoutMs ?? 8000);
+    this.dahua = new DahuaApi(http);
+    // PTZ: the ONVIF PTZ service when the device advertises it, otherwise the Dahua ptz.cgi.
+    const onvifPtz = this.ptz;
+    const cgi = new DahuaPtz(http);
+    const pick = async (): Promise<PtzController> => {
+      await this.init();
+      return this.has('ptz') ? onvifPtz : cgi;
+    };
+    this.ptz = {
+      move: async (...a) => (await pick()).move(...a),
+      stop: async (...a) => (await pick()).stop(...a),
+      getPresets: async (...a) => (await pick()).getPresets(...a),
+      gotoPreset: async (...a) => (await pick()).gotoPreset(...a),
+      setPreset: async (...a) => (await pick()).setPreset(...a),
+      removePreset: async (...a) => (await pick()).removePreset(...a),
+      focus: async (...a) => (await pick()).focus(...a),
+      iris: async (...a) => (await pick()).iris(...a),
+    };
   }
 
   override async getCapabilities(): Promise<DeviceCapabilities> {

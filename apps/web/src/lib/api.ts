@@ -87,6 +87,10 @@ export interface Camera {
   channel: number;
   enabled: boolean;
   ptz: boolean;
+  /** Admin only: null = auto-detect, true/false = forced. */
+  ptzOverride?: boolean | null;
+  /** The signed-in user may control PTZ on this camera. */
+  canPtz?: boolean;
   deviceStatus: Device['status'];
   deviceKind: Device['kind'];
   deviceName: string;
@@ -216,9 +220,18 @@ export const api = {
 
   cameras: () => request<{ cameras: Camera[] }>('GET', '/api/cameras'),
   camera: (id: string) => request<{ camera: Camera }>('GET', `/api/cameras/${id}`),
-  updateCamera: (id: string, patch: Partial<Pick<Camera, 'name' | 'enabled' | 'playbackDeviceId' | 'playbackChannel'>> & { recordingToken?: string | null }) =>
+  updateCamera: (id: string, patch: Partial<Pick<Camera, 'name' | 'enabled' | 'playbackDeviceId' | 'playbackChannel'>> & { recordingToken?: string | null; ptzOverride?: boolean | null }) =>
     request<{ camera: Camera }>('PATCH', `/api/cameras/${id}`, patch),
   liveStatus: (id: string, stream: 'main' | 'sub') => request<{ status: LiveStatus }>('GET', `/api/cameras/${id}/live/${stream}/status`),
+
+  ptzMove: (id: string, v: { pan: number; tilt: number; zoom: number }) => request<{ ok: true }>('POST', `/api/cameras/${id}/ptz/move`, v),
+  ptzStop: (id: string) => request<{ ok: true }>('POST', `/api/cameras/${id}/ptz/stop`, {}),
+  ptzPresets: (id: string) => request<{ presets: { token: string; name: string }[] }>('GET', `/api/cameras/${id}/ptz/presets`),
+  ptzGoto: (id: string, token: string) => request<{ ok: true }>('POST', `/api/cameras/${id}/ptz/presets/${enc(token)}/goto`, {}),
+  ptzSavePreset: (id: string, name: string) => request<{ preset: { token: string; name: string } }>('PUT', `/api/cameras/${id}/ptz/presets`, { name }),
+  ptzDeletePreset: (id: string, token: string) => request<{ ok: true }>('DELETE', `/api/cameras/${id}/ptz/presets/${enc(token)}`),
+  ptzFocus: (id: string, dir: 'near' | 'far' | 'stop') => request<{ ok: true }>('POST', `/api/cameras/${id}/ptz/focus`, { dir }),
+  ptzIris: (id: string, dir: 'open' | 'close' | 'stop') => request<{ ok: true }>('POST', `/api/cameras/${id}/ptz/iris`, { dir }),
 
   devices: () => request<{ devices: Device[] }>('GET', '/api/devices'),
   device: (id: string) => request<{ device: Device; profiles: Profile[] }>('GET', `/api/devices/${id}`),
@@ -269,8 +282,8 @@ export const api = {
   createUser: (u: { username: string; password: string; role: Role; displayName?: string }) => request<{ user: UserRecord }>('POST', '/api/users', u),
   updateUser: (id: string, patch: { role?: Role; disabled?: boolean; password?: string }) => request<{ user: UserRecord }>('PATCH', `/api/users/${id}`, patch),
   deleteUser: (id: string) => request<{ ok: true }>('DELETE', `/api/users/${id}`),
-  permissions: (id: string) => request<{ permissions: { cameraId: string; canLive: boolean; canPlayback: boolean }[] }>('GET', `/api/users/${id}/permissions`),
-  setPermissions: (id: string, permissions: { cameraId: string; canLive: boolean; canPlayback: boolean }[]) =>
+  permissions: (id: string) => request<{ permissions: { cameraId: string; canLive: boolean; canPlayback: boolean; canPtz: boolean }[] }>('GET', `/api/users/${id}/permissions`),
+  setPermissions: (id: string, permissions: { cameraId: string; canLive: boolean; canPlayback: boolean; canPtz: boolean }[]) =>
     request<{ ok: true }>('PUT', `/api/users/${id}/permissions`, { permissions }),
 
   sites: () => request<{ sites: Site[] }>('GET', '/api/sites'),

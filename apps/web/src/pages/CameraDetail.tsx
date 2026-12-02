@@ -4,6 +4,7 @@ import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { Button, ErrorNote, Field, Input, Loading, PageHeader, Panel, resolution, Select, StatusLabel, useData } from '../components/ui';
 import { liveUrls, VideoTile } from '../components/VideoTile';
+import { PtzControls } from '../components/PtzControls';
 
 export function CameraDetailPage() {
   const { id = '' } = useParams();
@@ -12,14 +13,14 @@ export function CameraDetailPage() {
   const { data, error, loading, setData } = useData(() => api.camera(id), [id]);
   const devices = useData(() => (admin ? api.devices() : Promise.resolve({ devices: [] })), [admin]);
   const [stream, setStream] = useState<'main' | 'sub'>('main');
-  const [form, setForm] = useState({ name: '', enabled: true, playbackDeviceId: '', playbackChannel: '', recordingToken: '' });
+  const [form, setForm] = useState({ name: '', enabled: true, playbackDeviceId: '', playbackChannel: '', recordingToken: '', ptzOverride: 'auto' });
   const [saveError, setSaveError] = useState<unknown>(null);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
 
   useEffect(() => {
     const c = data?.camera;
-    if (c) setForm({ name: c.name, enabled: c.enabled, playbackDeviceId: c.playbackDeviceId ?? '', playbackChannel: c.playbackChannel ? String(c.playbackChannel) : '', recordingToken: c.recordingToken ?? '' });
+    if (c) setForm({ name: c.name, enabled: c.enabled, playbackDeviceId: c.playbackDeviceId ?? '', playbackChannel: c.playbackChannel ? String(c.playbackChannel) : '', recordingToken: c.recordingToken ?? '', ptzOverride: c.ptzOverride === true ? 'on' : c.ptzOverride === false ? 'off' : 'auto' });
   }, [data?.camera]);
 
   if (loading && !data) return <Loading label="Loading camera" />;
@@ -38,6 +39,7 @@ export function CameraDetailPage() {
         playbackDeviceId: form.playbackDeviceId || null,
         playbackChannel: form.playbackChannel ? Number(form.playbackChannel) : null,
         recordingToken: form.recordingToken.trim() || null,
+        ptzOverride: form.ptzOverride === 'on' ? true : form.ptzOverride === 'off' ? false : null,
       });
       setData({ camera: r.camera });
       setSaved(true);
@@ -90,11 +92,17 @@ export function CameraDetailPage() {
                 </div>
               ))}
               <dt className="text-muted">PTZ</dt>
-              <dd>{c.ptz ? 'Supported (control not in this release)' : 'No'}</dd>
+              <dd>{c.ptz ? (c.canPtz ? 'Available' : 'Supported (no control permission)') : 'No'}</dd>
               <dt className="text-muted">Recordings</dt>
               <dd>{c.playbackAvailable ? (c.playbackDeviceId ? 'From assigned recorder' : 'From this device') : 'Not available'}</dd>
             </dl>
           </Panel>
+
+          {c.ptz && c.canPtz && c.enabled && (
+            <Panel title="PTZ control">
+              <PtzControls camera={c} />
+            </Panel>
+          )}
 
           {admin && (
             <Panel title="Camera settings">
@@ -119,6 +127,13 @@ export function CameraDetailPage() {
                 )}
                 <Field label="Recording token" hint="Optional. Pins the ONVIF recording when automatic channel matching picks the wrong one.">
                   <Input value={form.recordingToken} onChange={(e) => setForm({ ...form, recordingToken: e.target.value })} />
+                </Field>
+                <Field label="PTZ" hint="Automatic uses what the device reports. Force on for PTZ cameras behind an NVR that does not report it.">
+                  <Select value={form.ptzOverride} onChange={(e) => setForm({ ...form, ptzOverride: e.target.value })}>
+                    <option value="auto">Automatic</option>
+                    <option value="on">Always on</option>
+                    <option value="off">Disabled</option>
+                  </Select>
                 </Field>
                 <ErrorNote error={saveError} />
                 <div className="flex items-center gap-3">

@@ -4,6 +4,7 @@ import { api, type Camera } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { Button, Dot, DEVICE_STATUS, Empty, ErrorNote, Loading, useData, usePoll } from '../components/ui';
 import { liveUrls, VideoTile } from '../components/VideoTile';
+import { PtzControls } from '../components/PtzControls';
 
 const LAYOUTS = [
   { n: 1, label: 'Single' },
@@ -103,6 +104,7 @@ export function LivePage() {
     );
   }
 
+  const selectedCam = byId.get(saved.slots[selectedSlot] ?? '');
   const visible = cameras.filter((c) => !filter || `${c.name} ${c.deviceName}`.toLowerCase().includes(filter.toLowerCase()));
 
   return (
@@ -136,6 +138,12 @@ export function LivePage() {
             );
           })}
         </ul>
+        {selectedCam?.ptz && selectedCam.canPtz && (
+          <div className="max-h-[28rem] overflow-auto border-t border-line p-3">
+            <h2 className="mb-2 truncate text-[13px] font-semibold">PTZ: {selectedCam.name}</h2>
+            <PtzControls key={selectedCam.id} camera={selectedCam} />
+          </div>
+        )}
       </aside>
 
       <section className="flex min-h-0 min-w-0 flex-1 flex-col">

@@ -37,6 +37,8 @@ export interface EmulatorConfig {
   channels: number;
   media2: boolean;
   ptz: boolean;
+  /** Presets the emulated PTZ unit starts with. */
+  ptzPresets: { token: string; name: string }[];
   /** Expose recording/search/replay services. */
   profileG: boolean;
   /** Device clock minus real clock. */
@@ -63,6 +65,8 @@ export interface RunningEmulator {
   port: number;
   config: EmulatorConfig;
   requests: { action: string; authenticated: boolean; path: string }[];
+  /** PTZ commands received (ONVIF SOAP requests and Dahua ptz.cgi queries), in order. */
+  ptzCalls: { via: 'onvif' | 'dahua'; op: string; params: Record<string, string> }[];
   close(): Promise<void>;
 }
 
@@ -91,6 +95,7 @@ export const DEFAULT_EMULATOR_CONFIG: EmulatorConfig = {
   channels: 1,
   media2: true,
   ptz: false,
+  ptzPresets: [],
   profileG: false,
   clockOffsetMs: 0,
   maxClockSkewMs: 5 * 60_000,
@@ -108,6 +113,9 @@ export async function startOnvifEmulator(
 ): Promise<RunningEmulator> {
   const config: EmulatorConfig = { ...DEFAULT_EMULATOR_CONFIG, ...overrides };
   const requests: RunningEmulator['requests'] = [];
+  const ptzCalls: RunningEmulator['ptzCalls'] = [];
+  const presets = new Map<string, string>(config.ptzPresets.map((p) => [p.token, p.name]));
+  let presetSeq = 100;
   const seenNonces = new Set<string>();
   const searches = new Map<string, { kind: 'recordings' | 'events'; payload: Record<string, unknown> }>();
   let searchSeq = 0;
@@ -252,6 +260,48 @@ export async function startOnvifEmulator(
           `<trt:GetStreamUriResponse><trt:MediaUri><tt:Uri>${uri}</tt:Uri><tt:InvalidAfterConnect>false</tt:InvalidAfterConnect><tt:InvalidAfterReboot>false</tt:InvalidAfterReboot><tt:Timeout>PT60S</tt:Timeout></trt:MediaUri></trt:GetStreamUriResponse>`,
         );
       }
+      case 'ContinuousMove': {
+        if (!config.ptz) return fault('Receiver', 'ter:ActionNotSupported', 'no PTZ');
+        const vel = (req['Velocity'] ?? {}) as Record<string, Record<string, string>>;
+        ptzCalls.push({
+          via: 'onvif',
+          op: 'ContinuousMove',
+          params: {
+            profile: String(req['ProfileToken'] ?? ''),
+            x: String(vel['PanTilt']?.['@_x'] ?? ''),
+            y: String(vel['PanTilt']?.['@_y'] ?? ''),
+            zoom: String(vel['Zoom']?.['@_x'] ?? ''),
+            timeout: String(req['Timeout'] ?? ''),
+          },
+        });
+        return envelope('<tptz:ContinuousMoveResponse/>');
+      }
+      case 'Stop':
+        if (!config.ptz) return fault('Receiver', 'ter:ActionNotSupported', 'no PTZ');
+        ptzCalls.push({ via: 'onvif', op: 'Stop', params: { profile: String(req['ProfileToken'] ?? '') } });
+        return envelope('<tptz:StopResponse/>');
+      case 'GetPresets':
+        if (!config.ptz) return fault('Receiver', 'ter:ActionNotSupported', 'no PTZ');
+        return envelope(
+          `<tptz:GetPresetsResponse>${[...presets].map(([t, n]) => `<tptz:Preset token="${t}"><tt:Name>${n}</tt:Name></tptz:Preset>`).join('')}</tptz:GetPresetsResponse>`,
+        );
+      case 'GotoPreset':
+        if (!config.ptz) return fault('Receiver', 'ter:ActionNotSupported', 'no PTZ');
+        if (!presets.has(String(req['PresetToken'] ?? ''))) return fault('Sender', 'ter:NoToken', 'No such preset');
+        ptzCalls.push({ via: 'onvif', op: 'GotoPreset', params: { profile: String(req['ProfileToken'] ?? ''), preset: String(req['PresetToken']) } });
+        return envelope('<tptz:GotoPresetResponse/>');
+      case 'SetPreset': {
+        if (!config.ptz) return fault('Receiver', 'ter:ActionNotSupported', 'no PTZ');
+        const token = req['PresetToken'] ? String(req['PresetToken']) : `P${++presetSeq}`;
+        presets.set(token, String(req['PresetName'] ?? ''));
+        ptzCalls.push({ via: 'onvif', op: 'SetPreset', params: { profile: String(req['ProfileToken'] ?? ''), preset: token, name: String(req['PresetName'] ?? '') } });
+        return envelope(`<tptz:SetPresetResponse><tptz:PresetToken>${token}</tptz:PresetToken></tptz:SetPresetResponse>`);
+      }
+      case 'RemovePreset':
+        if (!config.ptz) return fault('Receiver', 'ter:ActionNotSupported', 'no PTZ');
+        presets.delete(String(req['PresetToken'] ?? ''));
+        ptzCalls.push({ via: 'onvif', op: 'RemovePreset', params: { profile: String(req['ProfileToken'] ?? ''), preset: String(req['PresetToken'] ?? '') } });
+        return envelope('<tptz:RemovePresetResponse/>');
       case 'GetSnapshotUri':
         return fault('Receiver', 'ter:ActionNotSupported', 'Snapshot not supported by emulator');
       case 'GetServiceCapabilities': {
@@ -326,7 +376,7 @@ export async function startOnvifEmulator(
   }
 
   const UNAUTHENTICATED = new Set(['GetSystemDateAndTime']);
-  const vendor = createVendorApi(config, () => deviceNow().getTime() + config.tzOffsetMs, requests);
+  const vendor = createVendorApi(config, () => deviceNow().getTime() + config.tzOffsetMs, requests, ptzCalls, presets);
 
   const server = http.createServer((req, res) => {
     if (!(req.url ?? '').startsWith('/onvif/')) {
@@ -382,6 +432,7 @@ export async function startOnvifEmulator(
     port: addr.port,
     config,
     requests,
+    ptzCalls,
     close: () =>
       new Promise<void>((resolve) => {
         server.closeAllConnections();
@@ -406,7 +457,13 @@ function parseWall(text: string): number {
   return m ? Date.UTC(+m[1]!, +m[2]! - 1, +m[3]!, +m[4]!, +m[5]!, +m[6]!) : NaN;
 }
 
-function createVendorApi(config: EmulatorConfig, deviceWallNow: () => number, requests: RunningEmulator['requests']) {
+function createVendorApi(
+  config: EmulatorConfig,
+  deviceWallNow: () => number,
+  requests: RunningEmulator['requests'],
+  ptzCalls: RunningEmulator['ptzCalls'],
+  presets: Map<string, string>,
+) {
   const realm = config.vendorApi === 'hikvision' ? 'DS-EMULATOR' : 'Login to EMULATOR';
   const nonce = createHash('md5').update(String(Math.random())).digest('hex');
   const md5 = (x: string) => createHash('md5').update(x).digest('hex');
@@ -491,6 +548,32 @@ function createVendorApi(config: EmulatorConfig, deviceWallNow: () => number, re
               }
             }
             return text([`found=${items.length / 4}`, ...items].join('\r\n') + '\r\n');
+          }
+          case '/cgi-bin/ptz.cgi?getCurrentProtocolCaps':
+            if (!config.ptz) return text('Error\r\nBad Request!\r\n', 400);
+            return text('caps.SupportPreset=true\r\ncaps.SupportPan=true\r\ncaps.SupportTilt=true\r\ncaps.SupportZoom=true\r\n');
+          case '/cgi-bin/ptz.cgi?start':
+          case '/cgi-bin/ptz.cgi?stop': {
+            if (!config.ptz) return text('Error\r\nBad Request!\r\n', 400);
+            const q = Object.fromEntries(url.searchParams);
+            ptzCalls.push({ via: 'dahua', op: action ?? '', params: q });
+            const n = String(q['arg2'] ?? '');
+            if (q['code'] === 'SetPreset') presets.set(n, presets.get(n) ?? '');
+            if (q['code'] === 'ClearPreset') presets.delete(n);
+            if (q['code'] === 'GotoPreset' && !presets.has(n)) return text('Error\r\nBad Request!\r\n', 400);
+            return text('OK\r\n');
+          }
+          case '/cgi-bin/ptz.cgi?getPresets': {
+            if (!config.ptz) return text('Error\r\nBad Request!\r\n', 400);
+            ptzCalls.push({ via: 'dahua', op: 'getPresets', params: Object.fromEntries(url.searchParams) });
+            return text([...presets].map(([t, n], i) => `presets[${i}].Index=${t}\r\npresets[${i}].Name=${n}\r\n`).join(''));
+          }
+          case '/cgi-bin/configManager.cgi?setConfig': {
+            for (const [k, v] of url.searchParams) {
+              const m = /^PtzPreset\[\d+\]\[(\d+)\]\.Name$/.exec(k);
+              if (m) presets.set(String(Number(m[1]) + 1), v);
+            }
+            return text('OK\r\n');
           }
           case '/cgi-bin/mediaFileFind.cgi?close':
           case '/cgi-bin/mediaFileFind.cgi?destroy':

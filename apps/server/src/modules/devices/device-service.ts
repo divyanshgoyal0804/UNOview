@@ -50,7 +50,12 @@ export interface CameraDto {
   playbackDeviceId: string | null;
   playbackChannel: number | null;
   enabled: boolean;
+  /** PTZ available: auto-detected unless `ptzOverride` forces it on/off. */
   ptz: boolean;
+  /** Admin override of auto-detection: null = auto. */
+  ptzOverride: boolean | null;
+  /** Whether the requesting user may control PTZ (filled in by the routes). */
+  canPtz?: boolean;
   deviceStatus: string;
   deviceKind: string;
   deviceName: string;
@@ -460,7 +465,8 @@ export class DeviceService {
       playbackDeviceId: r.playback_device_id,
       playbackChannel: r.playback_channel,
       enabled: r.enabled,
-      ptz: profiles.some((p) => p.hasPtz),
+      ptz: r.ptz_override ?? profiles.some((p) => p.hasPtz),
+      ptzOverride: r.ptz_override ?? null,
       deviceStatus: r.device_status,
       deviceKind: r.device_kind,
       deviceName: r.device_name,
@@ -487,7 +493,7 @@ export class DeviceService {
 
   async updateCamera(
     id: string,
-    patch: { name?: string | undefined; enabled?: boolean | undefined; playbackDeviceId?: string | null | undefined; playbackChannel?: number | null | undefined; recordingToken?: string | null | undefined },
+    patch: { name?: string | undefined; enabled?: boolean | undefined; playbackDeviceId?: string | null | undefined; playbackChannel?: number | null | undefined; recordingToken?: string | null | undefined; ptzOverride?: boolean | null | undefined },
   ): Promise<CameraDto> {
     const sets: string[] = [];
     const values: unknown[] = [];
@@ -503,6 +509,7 @@ export class DeviceService {
     }
     if (patch.playbackChannel !== undefined) add('playback_channel', patch.playbackChannel);
     if (patch.recordingToken !== undefined) add('recording_token', patch.recordingToken);
+    if (patch.ptzOverride !== undefined) add('ptz_override', patch.ptzOverride);
     if (!sets.length) throw badRequest('nothing to update');
     values.push(id);
     const { rowCount } = await this.db.query(`UPDATE cameras SET ${sets.join(', ')} WHERE id = $${values.length}`, values);

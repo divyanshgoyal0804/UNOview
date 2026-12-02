@@ -54,6 +54,14 @@ export class EdgeConnection {
       closeMediaSession: call('closeMediaSession') as DeviceGateway['closeMediaSession'],
       invalidate: call('invalidate') as DeviceGateway['invalidate'],
       ping: call('ping') as DeviceGateway['ping'],
+      ptzMove: call('ptzMove') as DeviceGateway['ptzMove'],
+      ptzStop: call('ptzStop') as DeviceGateway['ptzStop'],
+      ptzGetPresets: call('ptzGetPresets') as DeviceGateway['ptzGetPresets'],
+      ptzGotoPreset: call('ptzGotoPreset') as DeviceGateway['ptzGotoPreset'],
+      ptzSetPreset: call('ptzSetPreset') as DeviceGateway['ptzSetPreset'],
+      ptzRemovePreset: call('ptzRemovePreset') as DeviceGateway['ptzRemovePreset'],
+      ptzFocus: call('ptzFocus') as DeviceGateway['ptzFocus'],
+      ptzIris: call('ptzIris') as DeviceGateway['ptzIris'],
     };
     socket.on('message', (data) => this.onMessage(String(data)));
     socket.on('pong', () => (this.alive = true));

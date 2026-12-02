@@ -21,6 +21,14 @@ export const RPC_METHODS = [
   'closeMediaSession',
   'invalidate',
   'ping',
+  'ptzMove',
+  'ptzStop',
+  'ptzGetPresets',
+  'ptzGotoPreset',
+  'ptzSetPreset',
+  'ptzRemovePreset',
+  'ptzFocus',
+  'ptzIris',
 ] as const satisfies readonly (keyof DeviceGateway)[];
 
 export type DeviceRpcMethod = (typeof RPC_METHODS)[number];

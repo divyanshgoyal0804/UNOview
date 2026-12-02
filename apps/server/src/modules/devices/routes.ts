@@ -31,10 +31,10 @@ const addSchema = z
   .refine((v) => v.deviceServiceUrl || v.host, { message: 'deviceServiceUrl or host is required' });
 
 /** Non-admins must not learn internal network addresses: strip device-level details. */
-function cameraForUser(c: CameraDto, role: string): CameraDto | Omit<CameraDto, 'videoSourceToken' | 'mainProfileToken' | 'subProfileToken' | 'recordingToken'> {
-  if (role === 'admin') return c;
-  const { videoSourceToken: _a, mainProfileToken: _b, subProfileToken: _c, recordingToken: _d, ...rest } = c;
-  return rest;
+function cameraForUser(c: CameraDto, role: string, canPtz: boolean): CameraDto | Omit<CameraDto, 'videoSourceToken' | 'mainProfileToken' | 'subProfileToken' | 'recordingToken' | 'ptzOverride'> {
+  if (role === 'admin') return { ...c, canPtz: true };
+  const { videoSourceToken: _a, mainProfileToken: _b, subProfileToken: _c, recordingToken: _d, ptzOverride: _e, ...rest } = c;
+  return { ...rest, canPtz };
 }
 
 export async function deviceRoutes(app: FastifyInstance, ctx: AppContext): Promise<void> {
@@ -127,14 +127,15 @@ export async function deviceRoutes(app: FastifyInstance, ctx: AppContext): Promi
     const user = requireUser(req);
     const visible = await ctx.permissions.visibleCameraIds(user);
     const cameras = await ctx.devices.listCameras(visible);
-    return { cameras: cameras.map((c) => cameraForUser(c, user.role)) };
+    const ptzIds = await ctx.permissions.ptzCameraIds(user);
+    return { cameras: cameras.map((c) => cameraForUser(c, user.role, ptzIds === null || ptzIds.has(c.id))) };
   });
 
   app.get('/api/cameras/:id', { preHandler: authenticated }, async (req) => {
     const user = requireUser(req);
     const { id } = parse(idParam, req.params);
     if (!(await ctx.permissions.canAccessCamera(user, id, 'live')) && !(await ctx.permissions.canAccessCamera(user, id, 'playback'))) throw forbidden();
-    return { camera: cameraForUser(await ctx.devices.getCamera(id), user.role) };
+    return { camera: cameraForUser(await ctx.devices.getCamera(id), user.role, await ctx.permissions.canPtz(user, id)) };
   });
 
   app.patch('/api/cameras/:id', { preHandler: adminOnly }, async (req) => {
@@ -146,6 +147,8 @@ export async function deviceRoutes(app: FastifyInstance, ctx: AppContext): Promi
         playbackDeviceId: z.guid().nullable().optional(),
         playbackChannel: z.number().int().min(1).max(512).nullable().optional(),
         recordingToken: z.string().max(128).nullable().optional(),
+        /** null = auto-detect; true/false force PTZ on/off. */
+        ptzOverride: z.boolean().nullable().optional(),
       }),
       req.body,
     );

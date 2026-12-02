@@ -1,4 +1,5 @@
-import type { AdapterContext, DeviceAdapter, PlaybackRequest } from '../adapter.js';
+import type { AdapterContext, DeviceAdapter, PlaybackRequest, PtzController } from '../adapter.js';
+import { DahuaPtz, dahuaChannelHasPtz } from './dahua-ptz.js';
 import { DeviceHttpClient, parseKeyValueLines } from '../../http/digest-client.js';
 import { normalizeDeviceMediaUri } from '../../security/network-policy.js';
 import {
@@ -299,10 +300,32 @@ export class DahuaHttpAdapter extends VendorChannelAdapter {
   readonly id = 'dahua-http';
   protected apiName = 'dahua-cgi' as const;
   private readonly api: DahuaApi;
+  private readonly http: DeviceHttpClient;
+  readonly ptz: PtzController;
+  private ptzProfiles: Promise<MediaProfile[]> | null = null;
 
   constructor(target: DeviceConnectionTarget, ctx: AdapterContext) {
     super(target, ctx);
-    this.api = new DahuaApi(new DeviceHttpClient(target.deviceServiceUrl, target.credentials.username, target.credentials.password, ctx.policy, target.timeoutMs ?? 8000));
+    this.http = new DeviceHttpClient(target.deviceServiceUrl, target.credentials.username, target.credentials.password, ctx.policy, target.timeoutMs ?? 8000);
+    this.api = new DahuaApi(this.http);
+    this.ptz = new DahuaPtz(this.http);
+  }
+
+  /** Profiles with best-effort PTZ detection per channel (`getCurrentProtocolCaps`; UNVERIFIED on hardware). */
+  override async getMediaProfiles(): Promise<MediaProfile[]> {
+    this.ptzProfiles ??= (async () => {
+      const profiles = await super.getMediaProfiles();
+      const channels = [...new Set(profiles.map((p) => this.parseToken(p.token).channel))];
+      const withPtz = new Set<number>();
+      for (let i = 0; i < channels.length; i += 4) {
+        await Promise.all(channels.slice(i, i + 4).map(async (ch) => ((await dahuaChannelHasPtz(this.http, ch)) ? withPtz.add(ch) : undefined)));
+      }
+      return profiles.map((p) => ({ ...p, hasPtz: withPtz.has(this.parseToken(p.token).channel) }));
+    })().catch((err) => {
+      this.ptzProfiles = null;
+      throw err;
+    });
+    return this.ptzProfiles;
   }
 
   getDeviceInformation(): Promise<DeviceInformation> {

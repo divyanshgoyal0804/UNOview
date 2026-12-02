@@ -174,6 +174,13 @@ export class PermissionService {
     return Boolean(r && (kind === 'live' ? r.can_live : r.can_playback));
   }
 
+  /** PTZ control: admins always; everyone else needs an explicit `can_ptz` grant (operators included). */
+  async canPtz(user: AuthUser, cameraId: string): Promise<boolean> {
+    if (user.role === 'admin') return true;
+    const { rows } = await this.db.query('SELECT can_ptz FROM camera_permissions WHERE user_id = $1 AND camera_id = $2', [user.id, cameraId]);
+    return Boolean(rows[0]?.can_ptz);
+  }
+
   /** null = all cameras. */
   async visibleCameraIds(user: AuthUser): Promise<string[] | null> {
     if (user.role === 'admin' || user.role === 'operator') return null;
@@ -181,19 +188,27 @@ export class PermissionService {
     return rows.map((r) => r.camera_id);
   }
 
-  async listForUser(userId: string): Promise<{ cameraId: string; canLive: boolean; canPlayback: boolean }[]> {
-    const { rows } = await this.db.query('SELECT camera_id, can_live, can_playback FROM camera_permissions WHERE user_id = $1', [userId]);
-    return rows.map((r) => ({ cameraId: r.camera_id, canLive: r.can_live, canPlayback: r.can_playback }));
+  /** Camera ids the user may control with PTZ; null = all cameras (admin). */
+  async ptzCameraIds(user: AuthUser): Promise<Set<string> | null> {
+    if (user.role === 'admin') return null;
+    const { rows } = await this.db.query('SELECT camera_id FROM camera_permissions WHERE user_id = $1 AND can_ptz', [user.id]);
+    return new Set(rows.map((r) => r.camera_id as string));
   }
 
-  async replaceForUser(userId: string, grants: { cameraId: string; canLive: boolean; canPlayback: boolean }[]): Promise<void> {
+  async listForUser(userId: string): Promise<{ cameraId: string; canLive: boolean; canPlayback: boolean; canPtz: boolean }[]> {
+    const { rows } = await this.db.query('SELECT camera_id, can_live, can_playback, can_ptz FROM camera_permissions WHERE user_id = $1', [userId]);
+    return rows.map((r) => ({ cameraId: r.camera_id, canLive: r.can_live, canPlayback: r.can_playback, canPtz: r.can_ptz }));
+  }
+
+  async replaceForUser(userId: string, grants: { cameraId: string; canLive: boolean; canPlayback: boolean; canPtz?: boolean }[]): Promise<void> {
     await this.db.query('DELETE FROM camera_permissions WHERE user_id = $1', [userId]);
     for (const g of grants) {
-      await this.db.query('INSERT INTO camera_permissions (user_id, camera_id, can_live, can_playback) VALUES ($1, $2, $3, $4)', [
+      await this.db.query('INSERT INTO camera_permissions (user_id, camera_id, can_live, can_playback, can_ptz) VALUES ($1, $2, $3, $4, $5)', [
         userId,
         g.cameraId,
         g.canLive,
         g.canPlayback,
+        g.canPtz ?? false,
       ]);
     }
   }

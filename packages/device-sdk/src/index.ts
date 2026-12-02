@@ -18,3 +18,4 @@ export * from './adapters/vendors/dahua-http.js';
 export * from './adapters/vendors/hikvision-isapi.js';
 export * from './media/mediamtx-client.js';
 export * from './media/media-gateway.js';
+export * from './adapters/vendors/dahua-ptz.js';
