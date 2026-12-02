@@ -267,6 +267,11 @@ export class AlertService extends EventEmitter {
 
   async snapshot(user: AuthUser, id: string): Promise<Buffer> {
     await this.getVisible(user, id);
+    return this.snapshotById(id);
+  }
+
+  /** Raw JPEG with no permission check: callers must have authorised the request (signed link). */
+  async snapshotById(id: string): Promise<Buffer> {
     const { rows } = await this.db.query('SELECT snapshot FROM alerts WHERE id = $1', [id]);
     if (!rows[0]?.snapshot) throw notFound('snapshot');
     return rows[0].snapshot;

@@ -17,6 +17,10 @@ import { AlertService } from './modules/alerts/alert-service.js';
 import { EventService } from './modules/alerts/event-service.js';
 import { RuleService } from './modules/alerts/rule-service.js';
 import { alertRoutes } from './modules/alerts/routes.js';
+import { PushService } from './modules/push/push-service.js';
+import { pushRoutes } from './modules/push/routes.js';
+import { HttpsPushSender, type PushSender } from './modules/push/sender.js';
+import { SnapshotSigner } from './modules/push/snapshot-url.js';
 import { authRoutes } from './modules/auth/routes.js';
 import { DeviceService } from './modules/devices/device-service.js';
 import { HealthMonitor } from './modules/devices/health-monitor.js';
@@ -41,6 +45,10 @@ export interface BuildOptions {
   disableHealthMonitor?: boolean;
   /** Do not start device event watches (tests). Events can still be ingested. */
   disableEventWatch?: boolean;
+  /** Replace the HTTPS Web Push sender (tests). */
+  pushSender?: PushSender;
+  /** Injectable clock for notification quiet hours (tests). */
+  now?: () => Date;
 }
 
 export interface BuiltApp {
@@ -136,6 +144,19 @@ export async function buildApp(config: AppConfig, opts: BuildOptions = {}): Prom
     defaultTimezone: config.SITE_TIMEZONE,
     watchEnabled: !opts.disableEventWatch,
   });
+  const snapshotLinks = new SnapshotSigner(config.CREDENTIAL_ENCRYPTION_KEY);
+  const push = new PushService({
+    db,
+    cipher,
+    config,
+    alerts,
+    permissions,
+    sender: opts.pushSender ?? new HttpsPushSender(),
+    signer: snapshotLinks,
+    log: app.log,
+    ...(opts.now && { now: opts.now }),
+  });
+  push.start();
   eventSink.events = events;
   devices.onDeviceChanged = ({ deviceId, siteId, kind }) => {
     if (kind === 'removed') void events.removeDevice(deviceId, siteId);
@@ -165,6 +186,8 @@ export async function buildApp(config: AppConfig, opts: BuildOptions = {}): Prom
     rules,
     alerts,
     events,
+    push,
+    snapshotLinks,
   };
 
   const bootstrap = await auth.ensureBootstrapAdmin(config.BOOTSTRAP_ADMIN_USERNAME, config.BOOTSTRAP_ADMIN_PASSWORD);
@@ -231,6 +254,7 @@ export async function buildApp(config: AppConfig, opts: BuildOptions = {}): Prom
   await playbackRoutes(app, ctx, whep);
   await ptzRoutes(app, ctx);
   await alertRoutes(app, ctx);
+  await pushRoutes(app, ctx);
   await edgeRoutes(app, ctx);
   await systemRoutes(app, ctx, proxy);
 
@@ -271,6 +295,7 @@ export async function buildApp(config: AppConfig, opts: BuildOptions = {}): Prom
       clearInterval(purge);
       clearInterval(retentionTimer);
       clearTimeout(retentionFirst);
+      push.stop();
       alerts.closeAllStreams();
       health.stop();
       await app.close();

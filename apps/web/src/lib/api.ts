@@ -178,6 +178,110 @@ export interface Site {
   agent: { id: string; name: string; revoked: boolean; online: boolean; lastSeenAt: string | null; version: string | null; hostname: string | null; mediaHost: string | null } | null;
 }
 
+export type Severity = 'info' | 'warning' | 'critical';
+export type AlertStatus = 'new' | 'acknowledged' | 'resolved';
+
+export interface Alert {
+  id: string;
+  siteId: string;
+  cameraId: string | null;
+  cameraName: string | null;
+  deviceId: string | null;
+  deviceName: string | null;
+  ruleId: string | null;
+  ruleName: string | null;
+  source: 'device' | 'analytics';
+  kind: string;
+  severity: Severity;
+  title: string;
+  detail: Record<string, unknown> | null;
+  deviceLevel: boolean;
+  startedAt: string;
+  lastAt: string;
+  count: number;
+  status: AlertStatus;
+  acknowledgedBy: string | null;
+  acknowledgedAt: string | null;
+  resolvedBy: string | null;
+  resolvedAt: string | null;
+  hasSnapshot: boolean;
+}
+
+export interface AlertSummary {
+  since: string;
+  total: number;
+  unresolved: number;
+  bySeverity: Record<Severity, number>;
+  byStatus: Record<AlertStatus, number>;
+}
+
+export interface AlertQuery {
+  siteId?: string;
+  cameraId?: string;
+  severity?: Severity;
+  status?: AlertStatus;
+  from?: string;
+  to?: string;
+  limit?: number;
+  cursor?: string;
+}
+
+export const EVENT_KINDS = ['person', 'vehicle', 'motion', 'line_crossing', 'intrusion', 'loitering', 'object_left', 'object_removed', 'face', 'tamper', 'video_loss', 'storage', 'login_failure', 'other'] as const;
+export type EventKind = (typeof EVENT_KINDS)[number];
+
+export interface ScheduleWindow {
+  days: number[];
+  start: string;
+  end: string;
+}
+export interface Schedule {
+  timezone?: string;
+  windows: ScheduleWindow[];
+}
+export type Point = [number, number];
+export interface Geometry {
+  zone?: Point[];
+  line?: { a: Point; b: Point; direction: 'any' | 'a_to_b' | 'b_to_a' };
+}
+
+export interface AlertRule {
+  id: string;
+  siteId: string;
+  name: string;
+  enabled: boolean;
+  source: 'device' | 'analytics';
+  cameraIds: string[] | null;
+  eventKinds: EventKind[];
+  objectTypes: string[];
+  geometry: Geometry | null;
+  minDwellSec: number;
+  schedule: Schedule;
+  severity: Severity;
+  cooldownSec: number;
+  notify: boolean;
+}
+export type RuleInput = Omit<AlertRule, 'id' | 'siteId'>;
+
+export interface NotificationSettings {
+  enabled: boolean;
+  minSeverity: Severity;
+  siteIds: string[] | null;
+  cameraIds: string[] | null;
+  quietHours: { start: string; end: string; timezone?: string } | null;
+}
+export interface NotificationOptions {
+  sites: { id: string; name: string }[];
+  cameras: { id: string; name: string; siteId: string }[];
+}
+export interface PushDevice {
+  id: string;
+  endpoint: string;
+  label: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+  lastError: string | null;
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -290,6 +394,34 @@ export const api = {
   createSite: (name: string, mode: 'local' | 'edge') => request<{ site: { id: string } }>('POST', '/api/sites', { name, mode }),
   provisionAgent: (siteId: string) => request<{ agentId: string; token: string }>('POST', `/api/sites/${siteId}/edge-agent`, {}),
   revokeAgent: (siteId: string) => request<{ ok: true }>('DELETE', `/api/sites/${siteId}/edge-agent`),
+
+  cameraSnapshotUrl: (id: string, nonce?: number) => `/api/cameras/${id}/snapshot${nonce ? `?t=${nonce}` : ''}`,
+
+  alerts: (q: AlertQuery = {}) => {
+    const p = new URLSearchParams();
+    for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== '') p.set(k, String(v));
+    return request<{ alerts: Alert[]; nextCursor: string | null }>('GET', `/api/alerts?${p}`);
+  },
+  alert: (id: string) => request<{ alert: Alert }>('GET', `/api/alerts/${id}`),
+  alertSummary: () => request<AlertSummary>('GET', '/api/alerts/summary'),
+  ackAlert: (id: string) => request<{ alert: Alert }>('POST', `/api/alerts/${id}/ack`, {}),
+  resolveAlert: (id: string) => request<{ alert: Alert }>('POST', `/api/alerts/${id}/resolve`, {}),
+  alertSnapshotUrl: (id: string) => `/api/alerts/${id}/snapshot`,
+
+  rules: (siteId: string) => request<{ rules: AlertRule[] }>('GET', `/api/sites/${siteId}/rules`),
+  rule: (siteId: string, id: string) => request<{ rule: AlertRule }>('GET', `/api/sites/${siteId}/rules/${id}`),
+  createRule: (siteId: string, rule: RuleInput) => request<{ rule: AlertRule }>('POST', `/api/sites/${siteId}/rules`, rule),
+  updateRule: (siteId: string, id: string, patch: Partial<RuleInput>) => request<{ rule: AlertRule }>('PATCH', `/api/sites/${siteId}/rules/${id}`, patch),
+  deleteRule: (siteId: string, id: string) => request<{ ok: true }>('DELETE', `/api/sites/${siteId}/rules/${id}`),
+
+  pushPublicKey: () => request<{ publicKey: string }>('GET', '/api/push/public-key'),
+  pushDevices: () => request<{ subscriptions: PushDevice[] }>('GET', '/api/push/subscriptions'),
+  pushSubscribe: (sub: { endpoint: string; keys: { p256dh: string; auth: string } }) => request<{ subscription: { id: string; label: string } }>('POST', '/api/push/subscriptions', sub),
+  pushUnsubscribe: (endpoint: string) => request<{ ok: true }>('DELETE', '/api/push/subscriptions', { endpoint }),
+  pushRemoveDevice: (id: string) => request<{ ok: true }>('DELETE', `/api/push/subscriptions/${id}`),
+  pushTest: () => request<{ sent: number; failed: number; removed: number }>('POST', '/api/push/test', {}),
+  notificationSettings: () => request<{ settings: NotificationSettings; options: NotificationOptions }>('GET', '/api/push/settings'),
+  saveNotificationSettings: (s: NotificationSettings) => request<{ settings: NotificationSettings }>('PUT', '/api/push/settings', s),
 
   systemInfo: () => request<Record<string, any>>('GET', '/api/system/info'),
 };

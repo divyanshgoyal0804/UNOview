@@ -57,6 +57,11 @@ const schema = z.object({
         return false;
       }
     }, 'must be an IANA time zone, e.g. Asia/Kolkata'),
+  /** Web Push (VAPID). When unset, a key pair is generated once and stored (private half encrypted) in the database. */
+  VAPID_PUBLIC_KEY: z.string().optional(),
+  VAPID_PRIVATE_KEY: z.string().optional(),
+  /** Contact URI sent to push services (mailto: or https:). */
+  VAPID_SUBJECT: z.string().regex(/^(mailto:|https:\/\/)/, 'must start with mailto: or https://').default('mailto:unoview-admin@example.com'),
   /** Allow GET /api/onvif/discover to run without auth. Never enable in production. */
   DISCOVERY_DEV_UNAUTHENTICATED: bool(false),
 

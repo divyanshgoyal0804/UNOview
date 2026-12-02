@@ -17,6 +17,9 @@ advisory lock; applied versions are recorded in `schema_migrations`.
 | `camera_permissions` | Viewer grants | `(user_id, camera_id)` with `can_live`, `can_playback`. Admin/operator do not need rows. |
 | `alert_rules` | Per-site alert rules | `source ∈ {device, analytics}`, `camera_ids` (NULL = all), `event_kinds`, `object_types`, `geometry` (analytics), `schedule` (jsonb, IANA zone, windows may cross midnight), `severity`, `cooldown_sec`, `notify`. Four defaults are seeded per site (person-after-hours is disabled). |
 | `alerts` | Rule matches | One row per (rule, camera) within the cooldown; repeats bump `count`/`last_at`. `snapshot` bytea (JPEG ≤ 512 KB), `status ∈ {new, acknowledged, resolved}`. Deleted daily after `ALERT_RETENTION_DAYS`. |
+| `system_settings` | Server-generated secrets | Key/value; holds the VAPID key pair (`vapid_private_key` is a `CredentialCipher` envelope). |
+| `push_subscriptions` | Web Push devices | One row per browser install (`endpoint` unique), `p256dh`, `auth`, device `label`, `last_used_at`, `last_error`. Rows the push service reports as gone (404/410) are deleted. |
+| `notification_settings` | Per-user notification preferences | `enabled`, `min_severity`, `site_ids`/`camera_ids` (NULL = all), quiet hours (`quiet_start`, `quiet_end`, `timezone`). No row = defaults (on, warning and above). |
 | `audit_log` | Security-relevant actions | login success/failure, device/user/edge changes. |
 
 Relationships: `sites 1─* devices 1─* cameras`, `devices 1─1 device_credentials`,

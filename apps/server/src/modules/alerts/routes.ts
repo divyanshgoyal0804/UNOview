@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { AppContext } from '../../context.js';
 import { adminOnly, authenticated, parse, requireUser, SESSION_COOKIE } from '../../http.js';
-import { badRequest } from '../../lib/errors.js';
+import { badRequest, forbidden } from '../../lib/errors.js';
 import { audit } from '../auth/auth-service.js';
 import { ALERT_STATUSES, ruleCreateSchema, rulePatchSchema, SEVERITIES } from './types.js';
 
@@ -83,10 +83,23 @@ export async function alertRoutes(app: FastifyInstance, ctx: AppContext): Promis
     return { alert: await ctx.alerts.getVisible(requireUser(req), id) };
   });
 
-  app.get('/api/alerts/:id/snapshot', { preHandler: authenticated }, async (req, reply) => {
+  /**
+   * Snapshot JPEG. Two ways in: the session cookie (the app), or a short-lived signed link (`exp` + `sig`, bound to
+   * this alert id) that notifications carry so a service worker can show the image without a cookie.
+   */
+  app.get('/api/alerts/:id/snapshot', async (req, reply) => {
     const { id } = parse(idParam, req.params);
-    const jpeg = await ctx.alerts.snapshot(requireUser(req), id);
-    return reply.header('Content-Type', 'image/jpeg').header('Cache-Control', 'private, max-age=3600').send(jpeg);
+    const { sig, exp } = parse(z.object({ sig: z.string().max(128).optional(), exp: z.coerce.number().int().optional() }), req.query);
+    let jpeg: Buffer;
+    if (sig !== undefined || exp !== undefined) {
+      if (sig === undefined || exp === undefined || !ctx.snapshotLinks.verify(id, sig, exp)) throw forbidden('snapshot link is invalid or has expired');
+      jpeg = await ctx.alerts.snapshotById(id);
+      reply.header('Cache-Control', 'private, max-age=300');
+    } else {
+      jpeg = await ctx.alerts.snapshot(requireUser(req), id);
+      reply.header('Cache-Control', 'private, max-age=3600');
+    }
+    return reply.header('Content-Type', 'image/jpeg').send(jpeg);
   });
 
   app.post('/api/alerts/:id/ack', { preHandler: authenticated }, async (req) => {

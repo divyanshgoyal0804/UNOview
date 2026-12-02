@@ -26,6 +26,8 @@ exits with a list of problems if anything is invalid). See `.env.example`.
 | `ALERT_RETENTION_DAYS` | `30` | Alerts (and their snapshots) whose last activity is older are deleted daily. |
 | `SITE_TIMEZONE` | `Asia/Kolkata` | IANA zone for rule schedules that do not name one. |
 | `ALERT_STREAM_HEARTBEAT_MS` | `25000` | Comment heartbeat on `GET /api/alerts/stream`; also how often the stream re-checks its session. |
+| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | generated | Web Push (VAPID) key pair, base64url (`private` = 32-byte scalar). When unset, a pair is generated on first use and stored in `system_settings` (private half encrypted with `CREDENTIAL_ENCRYPTION_KEY`). Changing keys invalidates existing browser subscriptions. |
+| `VAPID_SUBJECT` | `mailto:unoview-admin@example.com` | Contact URI sent to push services; set a real `mailto:` or `https://` address. |
 | `DISCOVERY_DEV_UNAUTHENTICATED` | `false` | Opens `GET /api/onvif/discover` without auth in development only. |
 | `MEDIAMTX_API_URL` | `http://127.0.0.1:9997` | MediaMTX control API (internal). |
 | `MEDIAMTX_WEBRTC_URL` | `http://127.0.0.1:8889` | MediaMTX WHEP endpoint (internal). |

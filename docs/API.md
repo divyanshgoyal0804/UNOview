@@ -79,6 +79,7 @@ Response:
 |---|---|---|---|
 | GET | `/cameras` | any | Permission-filtered. Non-admins get no tokens/addresses. |
 | GET | `/cameras/:id` | any w/ grant | |
+| GET | `/cameras/:id/snapshot` | live grant | Current still frame from the device (`image/jpeg`, `no-store`); 502 `BAD_SNAPSHOT` if the device returns something else. Used by the zone editor. |
 | PATCH | `/cameras/:id` | A | `{name?, enabled?, playbackDeviceId?, playbackChannel?, recordingToken?}` |
 
 ## Live video
@@ -119,11 +120,23 @@ Device events (the NVR's own analytics: person/vehicle, line crossing, intrusion
 | GET | `/alerts` | `?siteId&cameraId&severity&status&from&to&limit(1-200, 50)&cursor` → `{alerts, nextCursor}`, newest `startedAt` first |
 | GET | `/alerts/summary` | last 24 h: `{since, total, unresolved, bySeverity, byStatus}` (permission-filtered) |
 | GET | `/alerts/stream` | SSE: `alert.created` / `alert.updated` with `{reason, alert}`; `: hb` comment every 25 s; ends on logout/session expiry |
-| GET | `/alerts/:id` · `/alerts/:id/snapshot` | snapshot is `image/jpeg`, `Cache-Control: private` |
+| GET | `/alerts/:id` · `/alerts/:id/snapshot` | snapshot is `image/jpeg`, `Cache-Control: private`. The snapshot also accepts `?exp=<unix s>&sig=<HMAC>` (a signed link valid 10 min, bound to the alert id, no cookie needed; 403 when invalid or expired). Push notifications carry such a link. |
 | POST | `/alerts/:id/ack` · `/alerts/:id/resolve` | `{alert}`; audited |
 | GET | `/alerts/watchers` | A: state of each device event watch (`connected`, `reconnecting`, `auth_failed`, ...) |
 | GET/POST | `/sites/:siteId/rules` | A. Rule: `{name, enabled, source: device\|analytics, cameraIds: uuid[]\|null, eventKinds[], objectTypes[], geometry: {zone?, line?}\|null, minDwellSec, schedule: {timezone?, windows: [{days:[0-6], start:'HH:MM', end:'HH:MM'}]}, severity: info\|warning\|critical, cooldownSec, notify}` |
 | GET/PATCH/PUT/DELETE | `/sites/:siteId/rules/:ruleId` | A (PATCH and PUT are both partial) |
+
+## Web Push and notification settings (E)
+Any signed-in user. A user is pushed an alert only when they may watch its camera live (device-level alerts: admins), notifications are enabled, severity is at least their minimum, site/camera filters include it and, except for `critical`, they are not inside their quiet hours. Push payloads contain only `{alertId, title, body, severity, cameraName, at, tag, image?}`; `image` is a signed relative snapshot link.
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/push/public-key` | `{publicKey}`: the VAPID `applicationServerKey` |
+| GET | `/push/subscriptions` | the caller's devices `{id, endpoint, label, createdAt, lastUsedAt, lastError}` |
+| POST | `/push/subscriptions` | `{endpoint, keys: {p256dh, auth}}` (PushSubscription JSON); upsert by endpoint; the label comes from the User-Agent. Only public `https` endpoints (no IPs, no internal names) are accepted. |
+| DELETE | `/push/subscriptions` | body `{endpoint}`: remove this device |
+| DELETE | `/push/subscriptions/:id` | remove one of the caller's other devices |
+| POST | `/push/test` | send a test notification to the caller's devices: `{sent, failed, removed}` |
+| GET/PUT | `/push/settings` | `{enabled, minSeverity, siteIds: uuid[]\|null, cameraIds: uuid[]\|null, quietHours: {start:'HH:MM', end:'HH:MM', timezone?}\|null}`; GET also returns `options: {sites, cameras}` (only what the user may watch) |
 
 ## System
 | Method | Path | Role |

@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { AppContext } from '../../context.js';
 import { adminOnly, authenticated, parse, requireUser } from '../../http.js';
-import { badRequest, forbidden } from '../../lib/errors.js';
+import { badRequest, forbidden, HttpError } from '../../lib/errors.js';
 import { audit } from '../auth/auth-service.js';
 import type { CameraDto } from './device-service.js';
 
@@ -136,6 +136,19 @@ export async function deviceRoutes(app: FastifyInstance, ctx: AppContext): Promi
     const { id } = parse(idParam, req.params);
     if (!(await ctx.permissions.canAccessCamera(user, id, 'live')) && !(await ctx.permissions.canAccessCamera(user, id, 'playback'))) throw forbidden();
     return { camera: cameraForUser(await ctx.devices.getCamera(id), user.role, await ctx.permissions.canPtz(user, id)) };
+  });
+
+  /** A current still frame (JPEG) straight from the device; used for the zone editor. Needs live permission. */
+  app.get('/api/cameras/:id/snapshot', { preHandler: authenticated, config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    const camera = await ctx.devices.getCamera(id);
+    if (!(await ctx.permissions.canAccessCamera(user, id, 'live'))) throw forbidden();
+    const { ref, siteId } = await ctx.devices.ref(camera.deviceId);
+    const img = await (await ctx.gateways.forSite(siteId)).getSnapshot(ref, camera.channel);
+    const buf = Buffer.from(img.base64, 'base64');
+    if (buf.length < 4 || buf[0] !== 0xff || buf[1] !== 0xd8) throw new HttpError(502, 'BAD_SNAPSHOT', 'the device did not return a JPEG image');
+    return reply.header('Content-Type', 'image/jpeg').header('Cache-Control', 'no-store').send(buf);
   });
 
   app.patch('/api/cameras/:id', { preHandler: adminOnly }, async (req) => {

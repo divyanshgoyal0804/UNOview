@@ -6,6 +6,8 @@ import type { CredentialCipher } from './lib/crypto.js';
 import type { AlertService } from './modules/alerts/alert-service.js';
 import type { EventService } from './modules/alerts/event-service.js';
 import type { RuleService } from './modules/alerts/rule-service.js';
+import type { SnapshotSigner } from './modules/push/snapshot-url.js';
+import type { PushService } from './modules/push/push-service.js';
 import type { AuthService, PermissionService } from './modules/auth/auth-service.js';
 import type { DeviceService } from './modules/devices/device-service.js';
 import type { HealthMonitor } from './modules/devices/health-monitor.js';
@@ -40,5 +42,9 @@ export interface AppContext {
   alerts: AlertService;
   /** Device event watches and the events -> rules -> alerts pipeline. */
   events: EventService;
+  /** Web Push subscriptions, settings and alert fan-out. */
+  push: PushService;
+  /** Signs short-lived alert snapshot links for notifications. */
+  snapshotLinks: SnapshotSigner;
   health?: HealthMonitor;
 }
