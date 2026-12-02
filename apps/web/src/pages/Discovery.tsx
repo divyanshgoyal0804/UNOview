@@ -161,7 +161,14 @@ export function DiscoveryPage() {
           </>
         )}
       </div>
-      {adding && <AddDeviceDialog siteId={siteId} device={adding === 'manual' ? null : adding} onClose={() => setAdding(null)} />}
+      {adding && (
+        <AddDeviceDialog
+          siteId={siteId}
+          siteName={sites.data?.sites.find((s) => s.id === siteId)?.name ?? 'Local site'}
+          device={adding === 'manual' ? null : adding}
+          onClose={() => setAdding(null)}
+        />
+      )}
     </div>
   );
 }
@@ -172,9 +179,20 @@ const PROTOCOL_HELP: Record<DeviceProtocol, string> = {
   hikvision: 'Hikvision NVRs and DVRs through ISAPI. Works without ONVIF. Live view, recording search and playback for every channel.',
 };
 
-function AddDeviceDialog({ siteId, device, onClose }: { siteId: string; device: DiscoveredDevice | null; onClose: () => void }) {
+/** Discovered CP Plus / Dahua recorders usually refuse ONVIF logins; default them to the vendor API. */
+function guessProtocol(device: DiscoveredDevice | null): DeviceProtocol {
+  if (!device) return 'onvif';
+  const text = `${device.scopes.join(' ')} ${JSON.stringify(device.scopeInfo)}`;
+  if (/cp[\s_%-]*plus|aditya|dahua/i.test(text)) return 'dahua';
+  if (/hikvision/i.test(text)) return 'hikvision';
+  return 'onvif';
+}
+
+const looksLikeOnvifAuthFailure = (err: unknown) => /NotAuthorized|rejected credentials/i.test((err as Error | null)?.message ?? '');
+
+function AddDeviceDialog({ siteId, siteName, device, onClose }: { siteId: string; siteName: string; device: DiscoveredDevice | null; onClose: () => void }) {
   const navigate = useNavigate();
-  const [protocol, setProtocol] = useState<DeviceProtocol>('onvif');
+  const [protocol, setProtocol] = useState<DeviceProtocol>(() => guessProtocol(device));
   const [address, setAddress] = useState(device?.xaddrs[0] ?? '');
   const [httpPort, setHttpPort] = useState('80');
   const [rtspPort, setRtspPort] = useState('554');
@@ -220,9 +238,12 @@ function AddDeviceDialog({ siteId, device, onClose }: { siteId: string; device: 
         <div>
           <h2 id="add-title" className="text-lg font-semibold tracking-tight">Add device</h2>
           <p className="mt-1 text-sm text-muted">UNOview signs in to the device, reads its channels and streams, and stores the password encrypted.</p>
+          <p className="mt-2 text-sm">
+            Site: <span className="font-medium">{siteName}</span>
+          </p>
         </div>
         <Field label="Connect using" hint={PROTOCOL_HELP[protocol]}>
-          <Select value={protocol} onChange={(e) => setProtocol(e.target.value as DeviceProtocol)} disabled={Boolean(device)}>
+          <Select value={protocol} onChange={(e) => setProtocol(e.target.value as DeviceProtocol)}>
             <option value="onvif">ONVIF (any brand)</option>
             <option value="dahua">CP Plus / Dahua NVR or DVR (no ONVIF needed)</option>
             <option value="hikvision">Hikvision NVR or DVR (no ONVIF needed)</option>
@@ -250,6 +271,14 @@ function AddDeviceDialog({ siteId, device, onClose }: { siteId: string; device: 
           </Field>
         </div>
         <ErrorNote error={error} />
+        {protocol === 'onvif' && looksLikeOnvifAuthFailure(error) && (
+          <p className="text-sm text-muted">
+            The device refused the ONVIF sign-in. CP Plus and Dahua recorders often keep ONVIF users separate from the web login.{' '}
+            <button type="button" className="font-medium text-accent underline underline-offset-2" onClick={() => { setProtocol('dahua'); setError(null); }}>
+              Try CP Plus / Dahua instead
+            </button>
+          </p>
+        )}
         <div className="flex justify-end gap-2 pt-1">
           <Button type="button" variant="ghost" onClick={onClose}>
             Cancel

@@ -125,7 +125,6 @@ Close and reopen PowerShell, then:
 ```powershell
 git clone <your UNOview repository URL> unoview
 cd unoview
-git checkout feature/remote-ptz-alerts-ml
 
 $env:CENTRAL_URL = 'wss://vms.yourdomain.com/api/edge/connect'
 $env:EDGE_TOKEN  = '<the token from step 3.1>'
