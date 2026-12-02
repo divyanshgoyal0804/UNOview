@@ -1,0 +1,71 @@
+# MediaMTX configuration for an UNOview EDGE machine (remote site).
+#
+# Runs as a native process next to the edge agent (not in Docker: Docker Desktop
+# breaks WebRTC UDP on Windows/macOS). The edge agent manages paths through the
+# control API; the central UNOview server only relays WHEP signalling to it over
+# the agent's outbound WebSocket. Browsers connect to this machine for media
+# (ICE port 8189) directly, or through TURN.
+#
+# API and WHEP HTTP listen on loopback ONLY. Nothing here is reachable from the network
+# except the WebRTC ICE port.
+#
+# Environment overrides (MediaMTX convention) used by scripts/edge/*:
+#   MTX_AUTHINTERNALUSERS_0_USER / MTX_AUTHINTERNALUSERS_0_PASS  internal API user (random password)
+#   MTX_WEBRTCADDITIONALHOSTS                                    public/LAN IP to advertise, if known
+
+logLevel: info
+logDestinations: [stdout]
+
+readTimeout: 10s
+writeTimeout: 10s
+writeQueueSize: 1024
+
+authMethod: internal
+authInternalUsers:
+  - user: unoview
+    pass: change-me
+    ips: [127.0.0.1, ::1]
+    permissions:
+      - action: api
+      - action: read
+      - action: playback
+      - action: publish
+
+api: true
+apiAddress: 127.0.0.1:9997
+
+metrics: false
+pprof: false
+playback: false
+
+# Paths pull from the agent's RTSP proxy on this machine (rtsp://127.0.0.1:8555/...): no server needed.
+rtsp: false
+rtmp: false
+srt: false
+moq: false
+hls: false
+
+webrtc: true
+# WHEP signalling: loopback only. Browsers never talk to it; central relays via the agent.
+webrtcAddress: 127.0.0.1:8889
+webrtcAllowOrigins: []
+# ICE: UDP + TCP on 8189 (allow it in the OS firewall prompt).
+webrtcLocalUDPAddress: :8189
+webrtcLocalTCPAddress: :8189
+webrtcIPsFromInterfaces: true
+webrtcAdditionalHosts: []
+# STUN so browsers/edge discover reflexive addresses. Add a TURN entry for strict NATs, e.g.
+#   - url: turn:turn.example.org:3478
+#     username: <user>
+#     password: <password>
+# (supply it from an untracked copy of this file; do not commit credentials).
+webrtcICEServers2:
+  - url: stun:stun.l.google.com:19302
+webrtcHandshakeTimeout: 10s
+webrtcTrackGatherTimeout: 2s
+
+pathDefaults:
+  rtspTransport: tcp
+
+paths:
+  all_others:

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { AppContext } from '../../context.js';
 import { authenticated, parse, requireUser } from '../../http.js';
 import { forbidden } from '../../lib/errors.js';
-import { answerWhep, proxyHls, type WhepRegistry } from '../media/routes.js';
+import { answerWhep, proxyHls, refuseRemoteHls, type WhepRegistry } from '../media/routes.js';
 
 const isoDate = z
   .string()
@@ -72,13 +72,15 @@ export async function playbackRoutes(app: FastifyInstance, ctx: AppContext, whep
   app.post('/api/playback/:id/whep', { preHandler: authenticated }, async (req, reply) => {
     const user = requireUser(req);
     const { id } = parse(pbParam, req.params);
-    const pathName = ctx.playback.pathFor(id, user.id);
-    return answerWhep(ctx, whep, reply, user.id, pathName, req.body, async () => (await ctx.playback.state(id, user.id)).error);
+    const { pathName, siteId } = ctx.playback.pathFor(id, user.id);
+    return answerWhep(ctx, whep, reply, user.id, siteId, pathName, req.body, async () => (await ctx.playback.state(id, user.id)).error);
   });
 
   app.get('/api/playback/:id/hls/:file', { preHandler: authenticated }, async (req, reply) => {
     const user = requireUser(req);
     const { id, file } = parse(pbParam.extend({ file: z.string().regex(/^[\w.-]{1,128}$/) }), req.params);
-    return proxyHls(ctx, reply, ctx.playback.pathFor(id, user.id), file, req.url);
+    const { pathName, siteId } = ctx.playback.pathFor(id, user.id);
+    await refuseRemoteHls(ctx, siteId);
+    return proxyHls(ctx, reply, pathName, file, req.url);
   });
 }

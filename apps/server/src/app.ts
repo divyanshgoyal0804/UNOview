@@ -4,7 +4,7 @@ import cookie from '@fastify/cookie';
 import rateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
 import websocket from '@fastify/websocket';
-import { DeviceError, DeviceRuntime, NetworkPolicy, RtspReplayProxy, type DeviceGateway } from '@unoview/device-sdk';
+import { DeviceError, DeviceRuntime, MediaMtxClient, NetworkPolicy, RtspReplayProxy, type DeviceGateway } from '@unoview/device-sdk';
 import Fastify, { type FastifyInstance } from 'fastify';
 import type { AppConfig } from './config.js';
 import type { AppContext, GatewayResolver } from './context.js';
@@ -20,7 +20,7 @@ import { deviceRoutes } from './modules/devices/routes.js';
 import { discoveryRoutes } from './modules/discovery/routes.js';
 import { EdgeHub } from './modules/edge/edge-hub.js';
 import { edgeRoutes } from './modules/edge/routes.js';
-import { MediaMtxClient } from './modules/media/mediamtx-client.js';
+import { createMediaResolver } from './modules/media/media-resolver.js';
 import { mediaRoutes, WhepRegistry } from './modules/media/routes.js';
 import { StreamManager } from './modules/media/stream-manager.js';
 import { PlaybackManager } from './modules/playback/playback-manager.js';
@@ -106,9 +106,10 @@ export async function buildApp(config: AppConfig, opts: BuildOptions = {}): Prom
       user: config.MEDIAMTX_API_USER,
       pass: config.MEDIAMTX_API_PASS,
     });
+  const media = createMediaResolver(edge, mediamtx);
   const devices = new DeviceService(db, cipher, gateways, config.DEVICE_TIMEOUT_MS);
-  const streams = new StreamManager({ db, devices, gateways, mediamtx, log: app.log });
-  const playback = new PlaybackManager({ devices, gateways, mediamtx, log: app.log });
+  const streams = new StreamManager({ db, devices, gateways, media, log: app.log });
+  const playback = new PlaybackManager({ devices, gateways, media, log: app.log });
   const auth = new AuthService(db, config.SESSION_TTL_HOURS * 3600_000);
 
   const ctx: AppContext = {
@@ -122,6 +123,7 @@ export async function buildApp(config: AppConfig, opts: BuildOptions = {}): Prom
     gateways,
     devices,
     mediamtx,
+    media,
     streams,
     playback,
     edge,

@@ -1,5 +1,5 @@
 import type { FastifyBaseLogger } from 'fastify';
-import type { DeviceGateway, NetworkPolicy } from '@unoview/device-sdk';
+import type { DeviceGateway, MediaMtxClient, NetworkPolicy } from '@unoview/device-sdk';
 import type { AppConfig } from './config.js';
 import type { Db } from './db/db.js';
 import type { CredentialCipher } from './lib/crypto.js';
@@ -7,7 +7,7 @@ import type { AuthService, PermissionService } from './modules/auth/auth-service
 import type { DeviceService } from './modules/devices/device-service.js';
 import type { HealthMonitor } from './modules/devices/health-monitor.js';
 import type { EdgeHub } from './modules/edge/edge-hub.js';
-import type { MediaMtxClient } from './modules/media/mediamtx-client.js';
+import type { MediaResolver } from './modules/media/media-resolver.js';
 import type { StreamManager } from './modules/media/stream-manager.js';
 import type { PlaybackManager } from './modules/playback/playback-manager.js';
 
@@ -26,7 +26,9 @@ export interface AppContext {
   permissions: PermissionService;
   gateways: GatewayResolver;
   devices: DeviceService;
+  /** The central MediaMTX (local sites). Use `media.forSite()` for anything site-specific. */
   mediamtx: MediaMtxClient;
+  media: MediaResolver;
   streams: StreamManager;
   playback: PlaybackManager;
   edge: EdgeHub;

@@ -6,6 +6,7 @@ import {
   rpcErrorToDeviceError,
   type DeviceGateway,
   type EdgeMessage,
+  type MediaGateway,
   type RpcMethod,
 } from '@unoview/device-sdk';
 import type { FastifyBaseLogger } from 'fastify';
@@ -13,6 +14,7 @@ import type { WebSocket } from 'ws';
 import type { Db } from '../../db/db.js';
 import { randomToken, safeEqual, sha256 } from '../../lib/crypto.js';
 import { notFound, unavailable } from '../../lib/errors.js';
+import { EdgeMediaGateway } from '../media/edge-media-gateway.js';
 
 const TIMEOUTS: Partial<Record<RpcMethod, number>> = { discover: 25_000, probe: 90_000, searchRecordings: 90_000 };
 
@@ -26,6 +28,7 @@ interface Pending {
 export class EdgeConnection {
   private readonly pending = new Map<string, Pending>();
   readonly gateway: DeviceGateway;
+  readonly media: MediaGateway;
   hello: Extract<EdgeMessage, { type: 'hello' }> | null = null;
   private alive = true;
   private readonly heartbeat: NodeJS.Timeout;
@@ -37,6 +40,7 @@ export class EdgeConnection {
     private readonly log: FastifyBaseLogger,
     private readonly onClose: () => void,
   ) {
+    this.media = new EdgeMediaGateway((method, params) => this.call(method, params));
     const call = (method: RpcMethod) => (...params: unknown[]) => this.call(method, params);
     this.gateway = {
       discover: call('discover') as DeviceGateway['discover'],
@@ -184,6 +188,12 @@ export class EdgeHub {
     const conn = this.connections.get(siteId);
     if (!conn) throw unavailable('the edge agent for this site is offline');
     return conn.gateway;
+  }
+
+  mediaFor(siteId: string): MediaGateway {
+    const conn = this.connections.get(siteId);
+    if (!conn) throw unavailable('the edge agent for this site is offline');
+    return conn.media;
   }
 
   isOnline(siteId: string): boolean {

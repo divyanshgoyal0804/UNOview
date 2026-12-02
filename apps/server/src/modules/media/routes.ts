@@ -4,11 +4,14 @@ import { z } from 'zod';
 import type { AppContext } from '../../context.js';
 import { authenticated, parse, requireUser } from '../../http.js';
 import { badRequest, forbidden, HttpError, notFound } from '../../lib/errors.js';
-import { MediaMtxError } from './mediamtx-client.js';
+import { MediaMtxError } from '@unoview/device-sdk';
+import { iceServersFor } from './ice.js';
 
 interface WhepSession {
   userId: string;
-  location: string;
+  siteId: string;
+  /** MediaMTX session location on the site's media gateway; server-side only. */
+  sessionKey: string;
   pathName: string;
   createdAt: number;
 }
@@ -53,6 +56,7 @@ export async function answerWhep(
   registry: WhepRegistry,
   reply: FastifyReply,
   userId: string,
+  siteId: string,
   pathName: string,
   offer: unknown,
   /** Explains a failure in device terms (e.g. the RTSP proxy's last upstream error). */
@@ -60,9 +64,9 @@ export async function answerWhep(
 ): Promise<FastifyReply> {
   if (typeof offer !== 'string' || !offer.startsWith('v=0')) throw badRequest('expected an SDP offer (application/sdp)');
   try {
-    const res = await ctx.mediamtx.whepOffer(pathName, offer);
-    if (!res.location) throw new HttpError(502, 'MEDIA_GATEWAY', 'media gateway returned no session location');
-    const id = registry.add({ userId, location: res.location, pathName });
+    const res = await (await ctx.media.forSite(siteId)).whepOffer(pathName, offer);
+    if (!res.sessionKey) throw new HttpError(502, 'MEDIA_GATEWAY', 'media gateway returned no session location');
+    const id = registry.add({ userId, siteId, sessionKey: res.sessionKey, pathName });
     reply.code(201).header('Content-Type', 'application/sdp').header('Location', `/api/media/whep/${id}`);
     if (res.etag) reply.header('ETag', res.etag);
     if (res.link) reply.header('Link', res.link);
@@ -96,14 +100,14 @@ export async function mediaRoutes(app: FastifyInstance, ctx: AppContext, registr
     const { id, stream } = parse(streamParams, req.params);
     const camera = await camFor(user, id, 'live');
     const pathName = await ctx.streams.ensure(camera, stream);
-    return answerWhep(ctx, registry, reply, user.id, pathName, req.body, async () => (await ctx.streams.status(id, stream)).error);
+    return answerWhep(ctx, registry, reply, user.id, camera.siteId, pathName, req.body, async () => (await ctx.streams.status(id, stream)).error);
   });
 
   app.patch('/api/media/whep/:sid', { preHandler: authenticated }, async (req, reply) => {
     const user = requireUser(req);
     const { sid } = parse(z.object({ sid: z.string().regex(/^[0-9a-f]{32}$/) }), req.params);
     const s = registry.get(sid, user.id);
-    const status = await ctx.mediamtx.whepSession(s.location, 'PATCH', String(req.body ?? ''), 'application/trickle-ice-sdpfrag', req.headers['if-match']);
+    const status = await (await ctx.media.forSite(s.siteId)).whepSession(s.sessionKey, 'PATCH', String(req.body ?? ''), 'application/trickle-ice-sdpfrag', req.headers['if-match']);
     return reply.code(status === 204 || status === 200 ? 204 : status).send();
   });
 
@@ -112,7 +116,7 @@ export async function mediaRoutes(app: FastifyInstance, ctx: AppContext, registr
     const { sid } = parse(z.object({ sid: z.string().regex(/^[0-9a-f]{32}$/) }), req.params);
     const s = registry.get(sid, user.id);
     registry.delete(sid);
-    await ctx.mediamtx.whepSession(s.location, 'DELETE').catch(() => undefined);
+    await ctx.media.forSite(s.siteId).then((m) => m.whepSession(s.sessionKey, 'DELETE')).catch(() => undefined);
     return reply.code(200).send({ ok: true });
   });
 
@@ -121,8 +125,15 @@ export async function mediaRoutes(app: FastifyInstance, ctx: AppContext, registr
     const user = requireUser(req);
     const { id, stream, file } = parse(streamParams.extend({ file: z.string().regex(/^[\w.-]{1,128}$/) }), req.params);
     const camera = await camFor(user, id, 'live');
+    await refuseRemoteHls(ctx, camera.siteId);
     const pathName = await ctx.streams.ensure(camera, stream);
     return proxyHls(ctx, reply, pathName, file, req.url);
+  });
+
+  app.get('/api/media/ice-servers', { preHandler: authenticated }, async (req, reply) => {
+    const user = requireUser(req);
+    reply.header('Cache-Control', 'no-store');
+    return { iceServers: iceServersFor(ctx.config, user.id) };
   });
 
   app.get('/api/cameras/:id/live/:stream/status', { preHandler: authenticated }, async (req) => {
@@ -143,4 +154,9 @@ export async function proxyHls(ctx: AppContext, reply: FastifyReply, pathName: s
     if (v) reply.header(h, v);
   }
   return reply.send(Buffer.from(await res.arrayBuffer()));
+}
+
+/** Remote sites serve WebRTC straight from the edge machine; there is no HLS there. */
+export async function refuseRemoteHls(ctx: AppContext, siteId: string): Promise<void> {
+  if (await ctx.media.isRemote(siteId)) throw new HttpError(409, 'REMOTE_WEBRTC_ONLY', 'this camera is at a remote site and is available over WebRTC only');
 }

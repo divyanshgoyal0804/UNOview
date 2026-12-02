@@ -51,6 +51,11 @@ const schema = z.object({
   MEDIAMTX_API_USER: z.string().default('unoview'),
   MEDIAMTX_API_PASS: z.string().min(1),
 
+  /** ICE servers handed to browsers (GET /api/media/ice-servers). TURN uses coturn `use-auth-secret` time-limited credentials. */
+  WEBRTC_STUN_URLS: csv(['stun:stun.l.google.com:19302']),
+  TURN_URLS: csv([]),
+  TURN_SHARED_SECRET: z.string().min(1).optional(),
+
   /** RTSP proxy (replay + live passthrough). Must be reachable by MediaMTX only. */
   RTSP_PROXY_LISTEN_HOST: z.string().default('127.0.0.1'),
   RTSP_PROXY_PORT: z.coerce.number().int().min(0).max(65535).default(8555),

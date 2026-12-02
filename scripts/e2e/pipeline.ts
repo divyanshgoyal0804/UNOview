@@ -129,7 +129,7 @@ async function main() {
     record('playback: session created from GetReplayUri', pb.statusCode === 201, `status ${pb.statusCode} ${pb.statusCode !== 201 ? pb.body : ''}`.trim());
     if (pb.statusCode === 201) {
       const id = pb.json().playback.id;
-      const pbPath = built.ctx.playback.pathFor(id, (await built.ctx.auth.userForToken(cookie.split('=')[1]!))!.id);
+      const pbPath = built.ctx.playback.pathFor(id, (await built.ctx.auth.userForToken(cookie.split('=')[1]!))!.id).pathName;
       const pbProbe = await capture('ffprobe', ['-v', 'error', '-rtsp_transport', 'tcp', '-show_entries', 'stream=codec_name', '-of', 'csv=p=0',
         `rtsp://unoview:${MTX_PASS}@127.0.0.1:8554/${pbPath}`]);
       record('playback: replay stream readable via gateway (camera-sim ignores ONVIF Range; timing not verified)', pbProbe.code === 0 && pbProbe.out.includes('h264'), pbProbe.out.trim().split('\n')[0]);

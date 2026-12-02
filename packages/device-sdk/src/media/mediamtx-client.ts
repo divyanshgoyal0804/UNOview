@@ -33,7 +33,8 @@ export class MediaMtxError extends Error {
 export interface MediaMtxOptions {
   apiUrl: string;
   webrtcUrl: string;
-  hlsUrl: string;
+  /** Absent on edge machines: HLS is only served by the central gateway. */
+  hlsUrl?: string;
   user: string;
   pass: string;
   timeoutMs?: number;
@@ -169,6 +170,7 @@ export class MediaMtxClient {
 
   /** Fetch an HLS resource (playlist or segment) for proxying. */
   hlsFetch(path: string, file: string, query: string): Promise<Response> {
+    if (!this.opts.hlsUrl) throw new MediaMtxError(501, 'HLS is not configured for this media gateway');
     return fetch(`${this.opts.hlsUrl}/${encodeURIComponent(path)}/${file}${query}`, {
       headers: { Authorization: this.auth },
       signal: AbortSignal.timeout(20_000),

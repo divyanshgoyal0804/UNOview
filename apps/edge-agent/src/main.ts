@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { DEFAULT_ALLOWED_CIDRS, DEFAULT_DENIED_CIDRS, DeviceRuntime, NetworkPolicy, RtspReplayProxy } from '@unoview/device-sdk';
+import { DEFAULT_ALLOWED_CIDRS, DEFAULT_DENIED_CIDRS, DeviceRuntime, LocalMediaGateway, MediaMtxClient, NetworkPolicy, RtspReplayProxy } from '@unoview/device-sdk';
 import { z } from 'zod';
 import { EdgeAgent } from './agent.js';
 
@@ -9,8 +9,13 @@ const env = z
   .object({
     CENTRAL_URL: z.string().url(),
     EDGE_TOKEN: z.string().min(20),
-    /** Address of this machine as seen by the central media gateway (VPN / tunnel IP). */
-    EDGE_MEDIA_HOST: z.string().min(1),
+    /** Address the edge MediaMTX uses to pull from this agent's RTSP proxy (same machine: loopback). */
+    EDGE_MEDIA_HOST: z.string().min(1).default('127.0.0.1'),
+    /** MediaMTX running on this machine (API and WHEP are loopback-only). Media is disabled without a password. */
+    EDGE_MEDIAMTX_API_URL: z.string().url().default('http://127.0.0.1:9997'),
+    EDGE_MEDIAMTX_WEBRTC_URL: z.string().url().default('http://127.0.0.1:8889'),
+    EDGE_MEDIAMTX_USER: z.string().default('unoview'),
+    EDGE_MEDIAMTX_PASS: z.string().optional(),
     RTSP_PROXY_LISTEN_HOST: z.string().default('0.0.0.0'),
     RTSP_PROXY_PORT: z.coerce.number().int().default(8555),
     /** Restrict proxy clients to the central media gateway's address(es). Strongly recommended. */
@@ -36,11 +41,18 @@ const proxy = new RtspReplayProxy({
 });
 await proxy.start();
 const runtime = new DeviceRuntime({ policy, proxy, log: (level, msg, data) => log(level, msg, data) });
+const media = env.EDGE_MEDIAMTX_PASS
+  ? new LocalMediaGateway(
+      new MediaMtxClient({ apiUrl: env.EDGE_MEDIAMTX_API_URL, webrtcUrl: env.EDGE_MEDIAMTX_WEBRTC_URL, user: env.EDGE_MEDIAMTX_USER, pass: env.EDGE_MEDIAMTX_PASS }),
+    )
+  : undefined;
+if (!media) log('warn', 'EDGE_MEDIAMTX_PASS is not set: live/playback video for this site is disabled');
 const agent = new EdgeAgent({
   centralUrl: env.CENTRAL_URL,
   token: env.EDGE_TOKEN,
   mediaHost: env.EDGE_MEDIA_HOST,
   gateway: runtime,
+  ...(media && { media }),
   ...(env.CENTRAL_CA_FILE && { ca: readFileSync(env.CENTRAL_CA_FILE, 'utf8') }),
   log,
 });

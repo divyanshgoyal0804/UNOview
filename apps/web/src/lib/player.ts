@@ -21,6 +21,31 @@ export interface PlayerOptions {
   maxAttempts?: number;
 }
 
+const REMOTE_ONLY_MESSAGE = 'This camera is at a remote site and streams over WebRTC only. WebRTC could not connect; check your network (UDP may be blocked) or ask your administrator to configure a TURN server.';
+
+class RemoteWebRtcOnlyError extends Error {
+  constructor() {
+    super(REMOTE_ONLY_MESSAGE);
+  }
+}
+
+let iceServersCache: { at: number; servers: RTCIceServer[] } | null = null;
+
+/** ICE servers (STUN / time-limited TURN) from the server; falls back to none (host candidates only). */
+async function loadIceServers(): Promise<RTCIceServer[]> {
+  if (iceServersCache && Date.now() - iceServersCache.at < 10 * 60_000) return iceServersCache.servers;
+  try {
+    const res = await fetch('/api/media/ice-servers', { credentials: 'same-origin' });
+    if (!res.ok) return [];
+    const body = (await res.json()) as { iceServers?: RTCIceServer[] };
+    const servers = body.iceServers ?? [];
+    iceServersCache = { at: Date.now(), servers };
+    return servers;
+  } catch {
+    return [];
+  }
+}
+
 export class StreamPlayer {
   private pc: RTCPeerConnection | null = null;
   private hls: HlsType | null = null;
@@ -86,13 +111,18 @@ export class StreamPlayer {
       if (useHls) await this.connectHls();
       else await this.connectWebRtc();
     } catch (err) {
+      if (err instanceof RemoteWebRtcOnlyError) {
+        this.teardown();
+        this.opts.onState('error', err.message);
+        return;
+      }
       if (!useHls) this.webrtcFailures += 1;
       this.scheduleRetry((err as Error).message);
     }
   }
 
   private async connectWebRtc(): Promise<void> {
-    const pc = new RTCPeerConnection({ bundlePolicy: 'max-bundle' });
+    const pc = new RTCPeerConnection({ bundlePolicy: 'max-bundle', iceServers: await loadIceServers() });
     this.pc = pc;
     pc.addTransceiver('video', { direction: 'recvonly' });
     pc.addTransceiver('audio', { direction: 'recvonly' });
@@ -131,6 +161,9 @@ export class StreamPlayer {
   private async connectHls(): Promise<void> {
     // Loaded on demand: only needed when WebRTC is unavailable.
     const Hls = (await import('hls.js')).default;
+    // Remote sites have no HLS: the server answers 409 once; do not enter a retry loop.
+    const probe = await fetch(this.opts.hlsUrl, { credentials: 'same-origin' }).catch(() => null);
+    if (probe?.status === 409) throw new RemoteWebRtcOnlyError();
     if (this.video.canPlayType('application/vnd.apple.mpegurl') && !Hls.isSupported()) {
       this.video.src = this.opts.hlsUrl;
     } else if (Hls.isSupported()) {

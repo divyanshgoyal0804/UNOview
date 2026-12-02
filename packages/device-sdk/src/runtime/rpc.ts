@@ -1,11 +1,13 @@
 import { DeviceError, type DeviceErrorCode } from '../types.js';
+import { dispatchMediaRpc, mediaErrorCode, MEDIA_RPC_METHODS, type MediaGateway, type MediaRpcMethod } from '../media/media-gateway.js';
+import { MediaMtxError } from '../media/mediamtx-client.js';
 import type { DeviceGateway } from './device-runtime.js';
 
 /**
  * Edge <-> central wire protocol (JSON over WebSocket, edge dials out).
  * Version the protocol so central can refuse incompatible agents.
  */
-export const EDGE_PROTOCOL_VERSION = 1;
+export const EDGE_PROTOCOL_VERSION = 2;
 
 export const RPC_METHODS = [
   'discover',
@@ -21,7 +23,8 @@ export const RPC_METHODS = [
   'ping',
 ] as const satisfies readonly (keyof DeviceGateway)[];
 
-export type RpcMethod = (typeof RPC_METHODS)[number];
+export type DeviceRpcMethod = (typeof RPC_METHODS)[number];
+export type RpcMethod = DeviceRpcMethod | MediaRpcMethod;
 
 export type EdgeMessage =
   | { type: 'hello'; protocol: number; agentVersion: string; hostname: string; mediaHost: string }
@@ -46,7 +49,12 @@ export function decodeMessage(text: string): EdgeMessage {
 }
 
 /** Execute an RPC request against a local gateway (edge side). */
-export async function dispatchRpc(gateway: DeviceGateway, method: string, params: unknown): Promise<unknown> {
+export async function dispatchRpc(gateway: DeviceGateway, method: string, params: unknown, media?: MediaGateway): Promise<unknown> {
+  if ((MEDIA_RPC_METHODS as readonly string[]).includes(method)) {
+    if (!media) throw new DeviceError('NOT_SUPPORTED', 'this edge agent has no media gateway configured');
+    if (!Array.isArray(params)) throw new DeviceError('BAD_RESPONSE', 'RPC params must be an array');
+    return dispatchMediaRpc(media, method as MediaRpcMethod, params);
+  }
   if (!(RPC_METHODS as readonly string[]).includes(method)) throw new DeviceError('NOT_SUPPORTED', `unknown RPC method ${method}`);
   if (!Array.isArray(params)) throw new DeviceError('BAD_RESPONSE', 'RPC params must be an array');
   const fn = (gateway as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>)[method]!;
@@ -54,6 +62,7 @@ export async function dispatchRpc(gateway: DeviceGateway, method: string, params
 }
 
 export function rpcError(err: unknown): { code: string; message: string } {
+  if (err instanceof MediaMtxError) return { code: mediaErrorCode(err), message: err.message };
   if (err instanceof DeviceError) return { code: err.code, message: err.message };
   return { code: 'DEVICE_FAULT', message: (err as Error)?.message ?? String(err) };
 }

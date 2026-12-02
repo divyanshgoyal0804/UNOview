@@ -44,8 +44,13 @@ Overrides via env (MediaMTX convention):
 |---|---|---|
 | `CENTRAL_URL` | **required** | `wss://central.example.com/api/edge/connect` |
 | `EDGE_TOKEN` | **required** | `<agentId>.<secret>` from Settings → Sites or `POST /api/sites/:id/edge-agent`. |
-| `EDGE_MEDIA_HOST` | **required** | Address of this machine as reachable by the central MediaMTX (VPN/Tailscale IP). |
+| `EDGE_MEDIA_HOST` | `127.0.0.1` | Address the edge MediaMTX uses to reach this agent's RTSP proxy. See `docs/REMOTE_ACCESS.md`. |
+| `EDGE_MEDIAMTX_API_URL` / `EDGE_MEDIAMTX_WEBRTC_URL` | `http://127.0.0.1:9997` / `:8889` | MediaMTX on the edge machine (WebRTC for the remote site). |
+| `EDGE_MEDIAMTX_USER` / `EDGE_MEDIAMTX_PASS` | `unoview` / unset | Internal MediaMTX credentials; remote video is disabled without a password. |
 | `RTSP_PROXY_LISTEN_HOST` / `RTSP_PROXY_PORT` | `0.0.0.0` / `8555` | Edge RTSP proxy. |
 | `RTSP_PROXY_ALLOWED_CLIENTS` | any (warns) | Restrict to the central MediaMTX VPN address. |
 | `DEVICE_ALLOWED_CIDRS` / `DEVICE_DENIED_CIDRS` | as server | Device network policy at the site. |
 | `CENTRAL_CA_FILE` | — | PEM CA to pin the central server certificate. |
+
+## Browser ICE (server)
+`WEBRTC_STUN_URLS` (default `stun:stun.l.google.com:19302`), `TURN_URLS`, `TURN_SHARED_SECRET` (coturn `use-auth-secret`, 1 h credentials) back `GET /api/media/ice-servers`. See `docs/REMOTE_ACCESS.md`.

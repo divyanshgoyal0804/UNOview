@@ -4,7 +4,7 @@ import type { LightMyRequestResponse } from 'fastify';
 import { buildApp, type BuiltApp, type BuildOptions } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
 import { createPool } from '../src/db/db.js';
-import { MediaMtxClient, type PathConfig } from '../src/modules/media/mediamtx-client.js';
+import { MediaMtxClient, type PathConfig } from '@unoview/device-sdk';
 
 const ADMIN_URL = process.env.TEST_DATABASE_ADMIN_URL ?? 'postgres:///postgres';
 

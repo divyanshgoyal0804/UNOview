@@ -6,6 +6,7 @@ import {
   encodeMessage,
   rpcError,
   type DeviceGateway,
+  type MediaGateway,
 } from '@unoview/device-sdk';
 import WebSocket from 'ws';
 
@@ -17,6 +18,8 @@ export interface EdgeAgentOptions {
   /** Address the central media gateway uses to reach this agent's RTSP proxy (e.g. Tailscale IP). */
   mediaHost: string;
   gateway: DeviceGateway;
+  /** MediaMTX running on this machine; serves WebRTC for this site. Media RPCs are refused when absent. */
+  media?: MediaGateway;
   version?: string;
   /** Pin the central server's TLS certificate authority (PEM). */
   ca?: string;
@@ -100,7 +103,7 @@ export class EdgeAgent {
     }
     if (msg.type !== 'req') return;
     try {
-      const result = await dispatchRpc(this.opts.gateway, msg.method, msg.params);
+      const result = await dispatchRpc(this.opts.gateway, msg.method, msg.params, this.opts.media);
       ws.send(encodeMessage({ type: 'res', id: msg.id, ok: true, result: result ?? null }));
     } catch (err) {
       ws.send(encodeMessage({ type: 'res', id: msg.id, ok: false, error: rpcError(err) }));

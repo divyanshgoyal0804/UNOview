@@ -4,7 +4,7 @@ import type { FastifyBaseLogger } from 'fastify';
 import type { GatewayResolver } from '../../context.js';
 import { badRequest, deviceErrorToHttp, forbidden, HttpError, notFound } from '../../lib/errors.js';
 import type { CameraDto, DeviceService } from '../devices/device-service.js';
-import type { MediaMtxClient } from '../media/mediamtx-client.js';
+import type { MediaResolver } from '../media/media-resolver.js';
 import { PLAYBACK_PREFIX } from '../media/stream-manager.js';
 
 export interface PlaybackState {
@@ -72,7 +72,7 @@ export class PlaybackManager {
     private readonly deps: {
       devices: DeviceService;
       gateways: GatewayResolver;
-      mediamtx: MediaMtxClient;
+      media: MediaResolver;
       log: FastifyBaseLogger;
     },
   ) {
@@ -210,7 +210,7 @@ export class PlaybackManager {
     pb.generation += 1;
     const pathName = `${PLAYBACK_PREFIX}${pb.id}_${pb.generation}`;
     try {
-      await this.deps.mediamtx.upsertPath(pathName, {
+      await (await this.deps.media.forSite(pb.siteId)).upsertPath(pathName, {
         source: session.url,
         sourceOnDemand: true,
         sourceOnDemandStartTimeout: '20s',
@@ -231,7 +231,10 @@ export class PlaybackManager {
   }
 
   private async teardown(pb: Playback): Promise<void> {
-    if (pb.pathName) await this.deps.mediamtx.deletePath(pb.pathName).catch(() => undefined);
+    if (pb.pathName) {
+      const media = await this.deps.media.forSite(pb.siteId).catch(() => null);
+      await media?.deletePath(pb.pathName).catch(() => undefined);
+    }
     if (pb.sessionId) {
       const gw = await this.deps.gateways.forSite(pb.siteId).catch(() => null);
       await gw?.closeMediaSession(pb.sessionId).catch(() => undefined);
@@ -269,10 +272,10 @@ export class PlaybackManager {
   }
 
   /** Current MediaMTX path for a playback (for WHEP/HLS proxying). */
-  pathFor(id: string, userId: string): string {
+  pathFor(id: string, userId: string): { pathName: string; siteId: string } {
     const pb = this.get(id, userId);
     if (pb.state !== 'playing' || !pb.pathName) throw badRequest('playback is not playing');
-    return pb.pathName;
+    return { pathName: pb.pathName, siteId: pb.siteId };
   }
 
   async state(id: string, userId: string): Promise<PlaybackState> {
@@ -284,7 +287,7 @@ export class PlaybackManager {
       const gw = await this.deps.gateways.forSite(pb.siteId).catch(() => null);
       const info = await gw?.getMediaSession(pb.sessionId).catch(() => undefined);
       error = info?.lastError ?? null;
-      ready = (await this.deps.mediamtx.pathState(pb.pathName).catch(() => null))?.ready ?? false;
+      ready = (await this.deps.media.forSite(pb.siteId).then((m) => m.pathState(pb.pathName!)).catch(() => null))?.ready ?? false;
     }
     return {
       id: pb.id,

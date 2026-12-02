@@ -55,6 +55,8 @@ add `http://127.0.0.1:18080/onvif/device_service` and `…:18081/…` with `admi
 
 ## B. Remote / hybrid deployment (edge agent)
 
+> Protocol v2: remote sites now serve WebRTC from a MediaMTX on the edge machine, straight to the browser. The VPN/central-pull diagram below describes the older model; see `docs/REMOTE_ACCESS.md` for the current setup.
+
 ```
 customer site                                  central (cloud or HQ)
 cameras/NVRs ── edge agent ──outbound WSS──▶   UNOview server

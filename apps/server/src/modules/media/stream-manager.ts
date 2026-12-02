@@ -4,7 +4,7 @@ import type { GatewayResolver } from '../../context.js';
 import type { Db } from '../../db/db.js';
 import { badRequest, deviceErrorToHttp } from '../../lib/errors.js';
 import type { CameraDto, DeviceService } from '../devices/device-service.js';
-import type { MediaMtxClient } from './mediamtx-client.js';
+import type { MediaResolver } from './media-resolver.js';
 
 export type StreamRole = 'main' | 'sub';
 
@@ -49,7 +49,7 @@ export class StreamManager {
       db: Db;
       devices: DeviceService;
       gateways: GatewayResolver;
-      mediamtx: MediaMtxClient;
+      media: MediaResolver;
       log: FastifyBaseLogger;
     },
   ) {}
@@ -58,11 +58,12 @@ export class StreamManager {
     return `${LIVE_PREFIX}${cameraId.replace(/-/g, '')}_${stream}`;
   }
 
-  /** Remove paths left over from a previous server process (their proxy sessions are gone). */
+  /** Remove paths left over from a previous server process on the central MediaMTX (their proxy sessions are gone). */
   async reconcile(): Promise<number> {
-    const names = await this.deps.mediamtx.listConfiguredPaths();
+    const gw = this.deps.media.local;
+    const names = await gw.listConfiguredPaths();
     const stale = names.filter((n) => n.startsWith(LIVE_PREFIX) || n.startsWith(PLAYBACK_PREFIX));
-    for (const n of stale) await this.deps.mediamtx.deletePath(n);
+    for (const n of stale) await gw.deletePath(n);
     return stale.length;
   }
 
@@ -79,12 +80,13 @@ export class StreamManager {
   private async ensureInner(camera: CameraDto, stream: StreamRole, key: string, force: boolean): Promise<LiveEntry> {
     const existing = this.entries.get(key);
     const gateway = await this.deps.gateways.forSite(camera.siteId);
+    const media = await this.deps.media.forSite(camera.siteId);
     if (existing && !force) {
       const session = await gateway.getMediaSession(existing.sessionId).catch(() => undefined);
       if (session) {
         // Self-heal: the media gateway may have restarted and lost its dynamic paths.
-        if (!(await this.deps.mediamtx.hasPath(existing.pathName))) {
-          await this.deps.mediamtx.upsertPath(existing.pathName, this.pathConfig(existing.sourceUrl));
+        if (!(await media.hasPath(existing.pathName))) {
+          await media.upsertPath(existing.pathName, this.pathConfig(existing.sourceUrl));
           this.deps.log.warn({ pathName: existing.pathName }, 'media gateway path was missing; re-created');
         }
         return existing;
@@ -118,7 +120,7 @@ export class StreamManager {
     });
     const pathName = StreamManager.pathName(camera.id, stream);
     try {
-      await this.deps.mediamtx.upsertPath(pathName, this.pathConfig(session.url));
+      await media.upsertPath(pathName, this.pathConfig(session.url));
     } catch (err) {
       await gateway.closeMediaSession(session.id).catch(() => undefined);
       throw err;
@@ -148,7 +150,7 @@ export class StreamManager {
     const entry = this.entries.get(`${cameraId}:${stream}`);
     if (!entry) return { state: 'idle', ready: false, readers: 0, tracks: [], error: null };
     const [state, session] = await Promise.all([
-      this.deps.mediamtx.pathState(entry.pathName).catch(() => null),
+      this.deps.media.forSite(entry.siteId).then((m) => m.pathState(entry.pathName)).catch(() => null),
       (await this.deps.gateways.forSite(entry.siteId)).getMediaSession(entry.sessionId).catch(() => undefined),
     ]);
     const error = session?.lastError ?? null;
@@ -167,7 +169,8 @@ export class StreamManager {
     for (const [key, entry] of [...this.entries]) {
       if (entry.deviceId !== deviceId) continue;
       this.entries.delete(key);
-      await this.deps.mediamtx.deletePath(entry.pathName).catch(() => undefined);
+      const media = await this.deps.media.forSite(entry.siteId).catch(() => null);
+      await media?.deletePath(entry.pathName).catch(() => undefined);
       const gw = await this.deps.gateways.forSite(entry.siteId).catch(() => null);
       await gw?.closeMediaSession(entry.sessionId).catch(() => undefined);
     }

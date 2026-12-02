@@ -16,3 +16,5 @@ export * from './runtime/rpc.js';
 export * from './http/digest-client.js';
 export * from './adapters/vendors/dahua-http.js';
 export * from './adapters/vendors/hikvision-isapi.js';
+export * from './media/mediamtx-client.js';
+export * from './media/media-gateway.js';

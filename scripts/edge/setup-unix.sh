@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# UNOview edge machine setup for Linux and macOS (native processes, no Docker).
+#
+#   CENTRAL_URL=wss://vms.example.com/api/edge/connect EDGE_TOKEN=<agentId>.<secret> scripts/edge/setup-unix.sh
+#
+# Downloads a pinned MediaMTX release, writes .env.edge (mode 600, random internal MediaMTX
+# password), then starts MediaMTX and the edge agent. Run from a checked-out repository
+# with Node.js >= 20.6 installed. Secrets are read from the environment/prompt, never stored in this script.
+set -euo pipefail
+
+MEDIAMTX_VERSION="1.21.4"   # keep in sync with docker-compose.yml
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+DIR="${EDGE_HOME:-$ROOT/.edge}"
+ENV_FILE="$ROOT/.env.edge"
+
+case "$(uname -s)" in
+  Linux) os=linux ;;
+  Darwin) os=darwin ;;
+  *) echo "unsupported OS: $(uname -s)" >&2; exit 1 ;;
+esac
+case "$(uname -m)" in
+  x86_64|amd64) arch=amd64 ;;
+  arm64|aarch64) arch=arm64 ;;
+  *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;;
+esac
+# MediaMTX publishes arm64 for Linux as "arm64v8".
+[ "$os-$arch" = "linux-arm64" ] && arch=arm64v8
+
+: "${CENTRAL_URL:=}"
+: "${EDGE_TOKEN:=}"
+[ -n "$CENTRAL_URL" ] || read -r -p "Central URL (wss://.../api/edge/connect): " CENTRAL_URL
+[ -n "$EDGE_TOKEN" ] || { read -r -s -p "Edge token (<agentId>.<secret>): " EDGE_TOKEN; echo; }
+
+command -v node >/dev/null || { echo "Node.js >= 20.6 is required" >&2; exit 1; }
+
+mkdir -p "$DIR"
+BIN="$DIR/mediamtx"
+if [ ! -x "$BIN" ] || ! "$BIN" --version 2>/dev/null | grep -q "$MEDIAMTX_VERSION"; then
+  archive="mediamtx_v${MEDIAMTX_VERSION}_${os}_${arch}.tar.gz"
+  base="https://github.com/bluenviron/mediamtx/releases/download/v${MEDIAMTX_VERSION}"
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' EXIT
+  echo "Downloading MediaMTX v${MEDIAMTX_VERSION} (${os}/${arch})..."
+  curl -fsSL "$base/$archive" -o "$tmp/$archive"
+  if curl -fsSL "$base/checksums.sha256" -o "$tmp/checksums.sha256" 2>/dev/null; then
+    (cd "$tmp" && grep " $archive\$" checksums.sha256 | { shasum -a 256 -c - 2>/dev/null || sha256sum -c -; })
+  else
+    echo "warning: checksums.sha256 not available; skipping verification" >&2
+  fi
+  tar -xzf "$tmp/$archive" -C "$tmp" mediamtx
+  install -m 755 "$tmp/mediamtx" "$BIN"
+fi
+
+if [ ! -f "$ENV_FILE" ]; then
+  umask 077
+  pass="$(openssl rand -base64 24 | tr -d '/+=\n')"
+  cat > "$ENV_FILE" <<EOF
+CENTRAL_URL=$CENTRAL_URL
+EDGE_TOKEN=$EDGE_TOKEN
+EDGE_MEDIA_HOST=127.0.0.1
+RTSP_PROXY_LISTEN_HOST=127.0.0.1
+EDGE_MEDIAMTX_API_URL=http://127.0.0.1:9997
+EDGE_MEDIAMTX_WEBRTC_URL=http://127.0.0.1:8889
+EDGE_MEDIAMTX_USER=unoview
+EDGE_MEDIAMTX_PASS=$pass
+# Public/LAN address browsers should use to reach WebRTC ICE (optional):
+# MTX_WEBRTCADDITIONALHOSTS=
+# DEVICE_ALLOWED_CIDRS=192.168.0.0/16,10.0.0.0/8
+EOF
+  echo "Wrote $ENV_FILE (mode 600)"
+else
+  echo "Using existing $ENV_FILE"
+fi
+
+if [ ! -f "$ROOT/apps/edge-agent/dist/main.js" ]; then
+  echo "Building the edge agent..."
+  (cd "$ROOT" && npm ci && npm run build -w @unoview/device-sdk && npm run build -w @unoview/edge-agent)
+fi
+
+set -a; . "$ENV_FILE"; set +a
+export MTX_AUTHINTERNALUSERS_0_USER="$EDGE_MEDIAMTX_USER" MTX_AUTHINTERNALUSERS_0_PASS="$EDGE_MEDIAMTX_PASS"
+
+"$BIN" "$ROOT/infra/mediamtx/edge.yml" &
+MTX_PID=$!
+trap 'kill $MTX_PID 2>/dev/null || true' EXIT INT TERM
+echo "MediaMTX started (pid $MTX_PID). Allow UDP/TCP 8189 if the OS asks. Starting the edge agent..."
+cd "$ROOT" && node apps/edge-agent/dist/main.js
