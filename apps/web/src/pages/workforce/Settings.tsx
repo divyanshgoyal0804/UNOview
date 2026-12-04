@@ -1,0 +1,531 @@
+/** Organisation setup: branches, sites, locations, attendance cameras, people with access, rules, privacy and health. */
+import { useState, type FormEvent } from 'react';
+import { GeometryEditor } from '../../components/GeometryEditor';
+import { Button, Dot, ErrorNote, Field, formatTime, Input, Notice, Panel, Segmented, Select, Switch, useData } from '../../components/ui';
+import { Dialog, Resource, Table, useAction } from '../../components/wfui';
+import type { Geometry } from '../../lib/api';
+import { useWf, words, type CameraConfig, type Health, type Structure, type WfSettings } from '../../lib/wf';
+
+type View = 'structure' | 'cameras' | 'access' | 'rules' | 'privacy' | 'health';
+
+export function WorkforceSettingsPage() {
+  const [view, setView] = useState<View>('structure');
+  return (
+    <>
+      <div className="overflow-x-auto">
+        <Segmented<View>
+          label="Settings section"
+          value={view}
+          onChange={setView}
+          options={[
+            { value: 'structure', label: 'Branches and sites' },
+            { value: 'cameras', label: 'Cameras' },
+            { value: 'access', label: 'Access' },
+            { value: 'rules', label: 'Rules and alerts' },
+            { value: 'privacy', label: 'Privacy' },
+            { value: 'health', label: 'Edge health' },
+          ]}
+        />
+      </div>
+      {view === 'structure' && <StructureSettings />}
+      {view === 'cameras' && <Cameras />}
+      {view === 'access' && <Members />}
+      {view === 'rules' && (
+        <>
+          <Rules />
+          <BranchRules />
+        </>
+      )}
+      {view === 'privacy' && <Privacy />}
+      {view === 'health' && <HealthPanel />}
+    </>
+  );
+}
+
+function StructureSettings() {
+  const { api, structure, reloadStructure, me } = useWf();
+  const action = useAction();
+  const [branch, setBranch] = useState({ name: '', timezone: structure.organisation.timezone });
+  const [loc, setLoc] = useState({ siteId: structure.sites[0]?.id ?? '', parentId: '', kind: 'building', name: '', capacity: '', restricted: false });
+  const run = (fn: () => Promise<unknown>) => void action.run(async () => (await fn(), reloadStructure()));
+  const allSites: { id: string; name: string; mode: string; branchId: string | null }[] = [...structure.sites, ...structure.unassignedSites.map((s) => ({ ...s, branchId: null }))];
+
+  return (
+    <>
+      <ErrorNote error={action.error} />
+      <Panel title="Branches">
+        <ul className="mb-3 divide-y divide-line text-sm">
+          {structure.branches.map((b) => <li key={b.id} className="flex justify-between gap-3 py-1.5"><span>{b.name}</span><span className="text-muted">{b.timezone}</span></li>)}
+          {!structure.branches.length && <li className="py-1.5 text-muted">Add your first branch.</li>}
+        </ul>
+        <form className="flex flex-wrap items-end gap-3" onSubmit={(e: FormEvent) => (e.preventDefault(), run(async () => (await api.post('/branches', branch), setBranch({ ...branch, name: '' }))))}>
+          <Field label="Branch name"><Input required value={branch.name} onChange={(e) => setBranch({ ...branch, name: e.target.value })} /></Field>
+          <Field label="Time zone"><Input required value={branch.timezone} onChange={(e) => setBranch({ ...branch, timezone: e.target.value })} /></Field>
+          <Button type="submit">Add branch</Button>
+        </form>
+      </Panel>
+
+      <Panel title="Sites">
+        {!me.platformAdmin && <p className="mb-3 text-sm text-muted">The platform administrator assigns sites to your organisation.</p>}
+        <ul className="divide-y divide-line text-sm">
+          {allSites.map((s) => (
+            <li key={s.id} className="flex flex-wrap items-center justify-between gap-3 py-2">
+              <span>{s.name} <span className="text-muted">{s.mode === 'edge' ? 'edge site' : 'central site: camera attendance needs an edge site'}</span></span>
+              {me.platformAdmin ? (
+                <Select aria-label={`Branch for ${s.name}`} className="!w-56" value={s.branchId ?? ''} onChange={(e) => run(() => api.put(`/sites/${s.id}`, { branchId: e.target.value || null }))}>
+                  <option value="">Not part of this organisation</option>
+                  {structure.branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                </Select>
+              ) : (
+                <span className="text-muted">{structure.branches.find((b) => b.id === s.branchId)?.name}</span>
+              )}
+            </li>
+          ))}
+          {!allSites.length && <li className="py-1.5 text-muted">No sites available. Create them under the main Settings page.</li>}
+        </ul>
+      </Panel>
+
+      <Panel title="Buildings, floors and zones">
+        <Table
+          empty="Optional: add locations to see occupancy by building, floor and zone."
+          head={['Name', 'Kind', 'Site', 'Inside', 'Capacity', 'Restricted', '']}
+          rows={structure.locations.map((l) => ({
+            key: l.id,
+            cells: [
+              l.name,
+              <span className="capitalize">{l.kind}</span>,
+              structure.sites.find((s) => s.id === l.siteId)?.name ?? '',
+              structure.locations.find((p) => p.id === l.parentId)?.name ?? '—',
+              l.capacity ?? '—',
+              l.restricted ? 'Yes' : 'No',
+              <Button variant="ghost" onClick={() => window.confirm(`Delete ${l.name} and everything inside it?`) && run(() => api.del(`/locations/${l.id}`))}>Delete</Button>,
+            ],
+          }))}
+        />
+        <form
+          className="mt-3 flex flex-wrap items-end gap-3"
+          onSubmit={(e: FormEvent) => (e.preventDefault(), run(async () => (await api.post('/locations', { ...loc, parentId: loc.parentId || null, capacity: loc.capacity ? Number(loc.capacity) : null }), setLoc({ ...loc, name: '', capacity: '' }))))}
+        >
+          <Field label="Site"><Select required value={loc.siteId} onChange={(e) => setLoc({ ...loc, siteId: e.target.value, parentId: '' })}>{structure.sites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</Select></Field>
+          <Field label="Inside">
+            <Select value={loc.parentId} onChange={(e) => setLoc({ ...loc, parentId: e.target.value })}>
+              <option value="">The site itself</option>
+              {structure.locations.filter((l) => l.siteId === loc.siteId).map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+            </Select>
+          </Field>
+          <Field label="Kind"><Select value={loc.kind} onChange={(e) => setLoc({ ...loc, kind: e.target.value })}><option value="building">Building</option><option value="floor">Floor</option><option value="zone">Zone</option></Select></Field>
+          <Field label="Name"><Input required value={loc.name} onChange={(e) => setLoc({ ...loc, name: e.target.value })} /></Field>
+          <Field label="Capacity"><Input type="number" min={1} value={loc.capacity} onChange={(e) => setLoc({ ...loc, capacity: e.target.value })} className="!w-28" /></Field>
+          <label className="flex h-11 items-center gap-2 text-sm sm:h-9"><input type="checkbox" checked={loc.restricted} onChange={(e) => setLoc({ ...loc, restricted: e.target.checked })} /> Restricted</label>
+          <Button type="submit" disabled={!loc.siteId}>Add location</Button>
+        </form>
+      </Panel>
+    </>
+  );
+}
+
+const DEFAULT_CAMERA: CameraConfig = { enabled: true, mode: 'bidirectional', line: null, boundary: 'premises', locationId: null, fromLocationId: null, fps: 4, frameWidth: 1280, cooldownSec: 30, minPersonScore: 0.5 };
+
+function Cameras() {
+  const { structure, reloadStructure } = useWf();
+  const [editing, setEditing] = useState<Structure['cameras'][number] | null>(null);
+  return (
+    <>
+      <Notice>Put up a notice at every entrance covered by these cameras, saying what is recorded, why, and whom to contact.</Notice>
+      <Table
+        empty="No cameras on this organisation’s sites yet."
+        head={['Camera', 'Recorder', 'Site', 'Used for attendance', '']}
+        rows={structure.cameras.map((c) => ({
+          key: c.id,
+          cells: [
+            c.name,
+            c.deviceName,
+            structure.sites.find((s) => s.id === c.siteId)?.name ?? '',
+            <span className="inline-flex items-center gap-2 capitalize">
+              <Dot tone={c.config?.enabled ? 'live' : 'idle'} />
+              {c.config ? `${c.config.mode}${c.config.boundary === 'internal' ? ', internal door' : ''}${c.config.enabled ? '' : ' (off)'}` : 'Not used'}
+            </span>,
+            <Button onClick={() => setEditing(c)}>Configure</Button>,
+          ],
+        }))}
+      />
+      {editing && (
+        <Dialog title={`Attendance camera: ${editing.name}`} wide onClose={() => setEditing(null)}>
+          <CameraForm camera={editing} onDone={() => (setEditing(null), reloadStructure())} />
+        </Dialog>
+      )}
+    </>
+  );
+}
+
+function CameraForm({ camera, onDone }: { camera: Structure['cameras'][number]; onDone: () => void }) {
+  const { api, structure } = useWf();
+  const [c, setC] = useState<CameraConfig>(camera.config ?? DEFAULT_CAMERA);
+  const action = useAction();
+  const locations = structure.locations.filter((l) => l.siteId === camera.siteId);
+  const onLine = (g: Geometry | null) => setC((v) => ({ ...v, line: g?.line ? { a: g.line.a, b: g.line.b, inDirection: g.line.direction === 'b_to_a' ? 'b_to_a' : 'a_to_b' } : null }));
+  const needsLine = c.mode !== 'monitoring';
+  const place = (key: 'locationId' | 'fromLocationId', label: string, none: string) => (
+    <Field label={label}>
+      <Select value={c[key] ?? ''} onChange={(e) => setC({ ...c, [key]: e.target.value || null })}>
+        <option value="">{none}</option>
+        {locations.map((l) => <option key={l.id} value={l.id}>{l.name} ({l.kind})</option>)}
+      </Select>
+    </Field>
+  );
+  return (
+    <div className="space-y-3">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="This camera is">
+          <Select value={c.mode} onChange={(e) => setC({ ...c, mode: e.target.value as CameraConfig['mode'] })}>
+            <option value="entry">An entry camera</option>
+            <option value="exit">An exit camera</option>
+            <option value="bidirectional">Bidirectional (entry and exit)</option>
+            <option value="monitoring">General monitoring (no entry or exit)</option>
+          </Select>
+        </Field>
+        <Field label="The line marks" hint="Only premises entrances count for attendance.">
+          <Select value={c.boundary} onChange={(e) => setC({ ...c, boundary: e.target.value as CameraConfig['boundary'] })}>
+            <option value="premises">The entrance to the premises</option>
+            <option value="internal">A door between zones inside</option>
+          </Select>
+        </Field>
+        {place('locationId', 'Inner side leads to', 'Inside (no particular zone)')}
+        {c.boundary === 'internal' && place('fromLocationId', 'Outer side is', 'Not specified')}
+      </div>
+      {needsLine && (
+        <>
+          <p className="text-sm text-muted">Draw a line across the doorway where people’s feet pass. The arrow must point the way people walk when they come <strong className="text-ink">in</strong>.</p>
+          <GeometryEditor lineOnly cameraId={camera.id} value={c.line ? { line: { a: c.line.a, b: c.line.b, direction: c.line.inDirection } } : null} onChange={onLine} />
+        </>
+      )}
+      <details>
+        <summary className="min-h-11 cursor-pointer text-sm text-muted sm:min-h-0">Performance and accuracy</summary>
+        <div className="mt-2 grid gap-3 sm:grid-cols-2">
+          <Field label="Frames per second analysed" hint="Higher follows fast walkers better and uses more CPU."><Input type="number" min={1} max={5} step={0.5} value={c.fps} onChange={(e) => setC({ ...c, fps: Number(e.target.value) })} /></Field>
+          <Field label="Analysis width (pixels)" hint="Faces need detail."><Input type="number" min={640} max={1920} step={64} value={c.frameWidth} onChange={(e) => setC({ ...c, frameWidth: Number(e.target.value) })} /></Field>
+          <Field label="Repeat cooldown (seconds)"><Input type="number" min={0} max={3600} value={c.cooldownSec} onChange={(e) => setC({ ...c, cooldownSec: Number(e.target.value) })} /></Field>
+          <Field label="Minimum person confidence"><Input type="number" min={0.2} max={0.95} step={0.05} value={c.minPersonScore} onChange={(e) => setC({ ...c, minPersonScore: Number(e.target.value) })} /></Field>
+        </div>
+      </details>
+      <label className="flex items-center gap-2 text-sm"><Switch label="Camera enabled for attendance" checked={c.enabled} onChange={(enabled) => setC({ ...c, enabled })} /> Enabled</label>
+      <ErrorNote error={action.error} />
+      <div className="flex gap-3">
+        <Button variant="primary" busy={action.busy} disabled={needsLine && !c.line} onClick={() => void action.run(async () => (await api.put(`/cameras/${camera.id}`, c), onDone()))}>Save camera</Button>
+        {camera.config && <Button variant="danger" onClick={() => void action.run(async () => (await api.del(`/cameras/${camera.id}`), onDone()))}>Stop using for attendance</Button>}
+      </div>
+    </div>
+  );
+}
+
+const ROLES = [
+  ['org_admin', 'Organisation admin'], ['hr_admin', 'HR admin'], ['branch_manager', 'Branch manager'],
+  ['security_manager', 'Security manager'], ['security_guard', 'Security guard'], ['employee', 'Employee (own records only)'],
+] as const;
+
+function Members() {
+  const { api, structure } = useWf();
+  const members = useData(() => api.get<{ members: { userId: string; username: string; displayName: string | null; role: string; branchIds: string[] | null }[] }>('/members'), []);
+  const [f, setF] = useState({ username: '', role: 'hr_admin', branches: [] as string[] });
+  const action = useAction();
+  const save = (e: FormEvent) => {
+    e.preventDefault();
+    void action.run(async () => {
+      await api.put('/members', { username: f.username, role: f.role, branchIds: f.branches.length ? f.branches : null });
+      setF({ username: '', role: 'hr_admin', branches: [] });
+      members.reload();
+    });
+  };
+  return (
+    <>
+      <p className="text-sm text-muted">Sign-ins are created under the main Settings page. Give workforce-only people the “viewer” role there, so they get no camera access.</p>
+      <Resource state={members}>
+        {(d) => (
+          <Table
+            empty="No one has been given access yet."
+            head={['Username', 'Role', 'Branches', '']}
+            rows={d.members.map((m) => ({
+              key: m.userId,
+              cells: [
+                m.username,
+                ROLES.find((r) => r[0] === m.role)?.[1] ?? words(m.role),
+                m.branchIds ? m.branchIds.map((id) => structure.branches.find((b) => b.id === id)?.name).join(', ') : 'All',
+                <Button variant="ghost" onClick={() => window.confirm(`Remove ${m.username}'s workforce access?`) && void action.run(async () => (await api.del(`/members/${m.userId}`), members.reload()))}>Remove</Button>,
+              ],
+            }))}
+          />
+        )}
+      </Resource>
+      <Panel title="Give or change access">
+        <form onSubmit={save} className="space-y-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Username"><Input required value={f.username} onChange={(e) => setF({ ...f, username: e.target.value })} /></Field>
+            <Field label="Role"><Select value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })}>{ROLES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</Select></Field>
+          </div>
+          <fieldset>
+            <legend className="mb-1 text-sm text-muted">Branches (none ticked: all)</legend>
+            <div className="flex flex-wrap gap-4">
+              {structure.branches.map((b) => (
+                <label key={b.id} className="flex min-h-11 items-center gap-1.5 text-sm sm:min-h-0">
+                  <input type="checkbox" checked={f.branches.includes(b.id)} onChange={(e) => setF({ ...f, branches: e.target.checked ? [...f.branches, b.id] : f.branches.filter((x) => x !== b.id) })} /> {b.name}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          <ErrorNote error={action.error} />
+          <Button type="submit" variant="primary" busy={action.busy}>Save access</Button>
+        </form>
+      </Panel>
+    </>
+  );
+}
+
+function useOrgSettings() {
+  const { api, structure, reloadStructure } = useWf();
+  const [s, setS] = useState<WfSettings>(structure.organisation.settings!);
+  const action = useAction();
+  const [saved, setSaved] = useState(false);
+  const save = (patch: Partial<WfSettings>) => void action.run(async () => (setSaved(false), await api.patch('', { settings: patch }), setSaved(true), reloadStructure()));
+  const set = (patch: Partial<WfSettings>) => (setSaved(false), setS((v) => ({ ...v, ...patch })));
+  return { s, set, save, action, saved };
+}
+
+function Rules() {
+  const { s, set, save, action, saved } = useOrgSettings();
+  const { me } = useWf();
+  const [emails, setEmails] = useState(s.summaryEmails.join(', '));
+  const num = (key: 'duplicateWindowSec' | 'maxPresenceHours', label: string, hint?: string) => (
+    <Field label={label} {...(hint && { hint })}><Input type="number" min={0} value={s[key]} onChange={(e) => set({ [key]: Number(e.target.value) })} /></Field>
+  );
+  return (
+    <form
+      className="space-y-4"
+      onSubmit={(e) => {
+        e.preventDefault();
+        save({
+          duplicateWindowSec: s.duplicateWindowSec,
+          maxPresenceHours: s.maxPresenceHours,
+          requireCleanEvidence: s.requireCleanEvidence,
+          occupancyResetTime: s.occupancyResetTime,
+          occupancyLimit: s.occupancyLimit,
+          businessHours: s.businessHours,
+          visitorApprovalRequired: s.visitorApprovalRequired,
+          summaryTime: s.summaryTime,
+          summaryEmails: emails.split(/[,\s]+/).filter(Boolean),
+          alerts: s.alerts,
+        });
+      }}
+    >
+      <Panel title="Attendance and occupancy">
+        <div className="grid gap-3 sm:grid-cols-3">
+          {num('duplicateWindowSec', 'Ignore repeats within (seconds)')}
+          {num('maxPresenceHours', 'Longest believable stay (hours)')}
+          <Field label="Reset unidentified count at"><Input type="time" value={s.occupancyResetTime} onChange={(e) => set({ occupancyResetTime: e.target.value })} /></Field>
+          <Field label="Occupancy limit per branch" hint="Empty: no limit."><Input type="number" min={1} value={s.occupancyLimit ?? ''} onChange={(e) => set({ occupancyLimit: e.target.value ? Number(e.target.value) : null })} /></Field>
+          <Field label="Business hours start"><Input type="time" value={s.businessHours.start} onChange={(e) => set({ businessHours: { ...s.businessHours, start: e.target.value } })} /></Field>
+          <Field label="Business hours end"><Input type="time" value={s.businessHours.end} onChange={(e) => set({ businessHours: { ...s.businessHours, end: e.target.value } })} /></Field>
+        </div>
+        <label className="mt-3 flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={s.requireCleanEvidence} onChange={(e) => set({ requireCleanEvidence: e.target.checked })} /> Do not declare camera-tracked employees absent when cameras had gaps or unidentified people entered; mark them “pending verification”.</label>
+        <label className="mt-2 flex items-center gap-2 text-sm"><input type="checkbox" checked={s.visitorApprovalRequired} onChange={(e) => set({ visitorApprovalRequired: e.target.checked })} /> Visitors need security approval before check-in</label>
+      </Panel>
+      <Panel title="Daily summary">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Generate at (local time)" hint="Empty: only on request."><Input type="time" value={s.summaryTime ?? ''} onChange={(e) => set({ summaryTime: e.target.value || null })} /></Field>
+          <Field label="E-mail to" hint={me.emailEnabled ? 'Separate addresses with commas.' : 'E-mail is not configured on the server (SMTP_URL); summaries appear in the app.'}><Input value={emails} onChange={(e) => setEmails(e.target.value)} /></Field>
+        </div>
+      </Panel>
+      <Panel title="Alerts">
+        <div className="grid gap-2 sm:grid-cols-3">
+          {Object.entries(s.alerts).map(([key, on]) => (
+            <label key={key} className="flex min-h-11 items-center gap-2 text-sm sm:min-h-0">
+              <input type="checkbox" checked={on} onChange={(e) => set({ alerts: { ...s.alerts, [key]: e.target.checked } })} />
+              <span className="first-letter:uppercase">{key.replace(/([A-Z])/g, ' $1').toLowerCase()}</span>
+            </label>
+          ))}
+        </div>
+        <p className="mt-2 text-xs text-faint">Phone notifications follow each person’s Notifications settings.</p>
+      </Panel>
+      <ErrorNote error={action.error} />
+      <div className="flex items-center gap-3">
+        <Button type="submit" variant="primary" busy={action.busy}>Save rules</Button>
+        {saved && <span role="status" className="text-sm text-muted">Saved.</span>}
+      </div>
+    </form>
+  );
+}
+
+/** The rules a branch may set differently. An empty field follows the organisation. */
+function BranchRules() {
+  const { structure } = useWf();
+  const [id, setId] = useState(structure.branches[0]?.id ?? '');
+  const branch = structure.branches.find((b) => b.id === id);
+  if (!branch) return null;
+  return (
+    <Panel title="Different rules for one branch">
+      <div className="space-y-3">
+        <Field label="Branch"><Select value={id} onChange={(e) => setId(e.target.value)} className="!w-60">{structure.branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</Select></Field>
+        <BranchForm key={branch.id} id={branch.id} overrides={branch.overrides ?? {}} />
+      </div>
+    </Panel>
+  );
+}
+
+function BranchForm({ id, overrides }: { id: string; overrides: Partial<WfSettings> }) {
+  const { api, reloadStructure } = useWf();
+  const [o, setO] = useState<Partial<WfSettings>>(overrides);
+  const action = useAction();
+  const [saved, setSaved] = useState(false);
+  const set = <K extends keyof WfSettings>(key: K, value: WfSettings[K] | undefined) => {
+    setSaved(false);
+    setO((current) => {
+      const next = { ...current };
+      if (value === undefined) delete next[key];
+      else next[key] = value;
+      return next;
+    });
+  };
+  const tri = (key: 'visitorApprovalRequired' | 'requireCleanEvidence', label: string) => (
+    <Field label={label}>
+      <Select value={o[key] === undefined ? '' : String(o[key])} onChange={(e) => set(key, e.target.value === '' ? undefined : e.target.value === 'true')}>
+        <option value="">As the organisation</option>
+        <option value="true">Yes</option>
+        <option value="false">No</option>
+      </Select>
+    </Field>
+  );
+  return (
+    <form
+      className="space-y-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void action.run(async () => (await api.patch(`/branches/${id}`, { settings: o }), setSaved(true), reloadStructure()));
+      }}
+    >
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Field label="Daily summary time"><Input type="time" value={o.summaryTime ?? ''} onChange={(e) => set('summaryTime', e.target.value || undefined)} /></Field>
+        <Field label="Occupancy limit"><Input type="number" min={1} value={o.occupancyLimit ?? ''} onChange={(e) => set('occupancyLimit', e.target.value ? Number(e.target.value) : undefined)} /></Field>
+        <Field label="Longest believable stay (hours)"><Input type="number" min={1} max={48} value={o.maxPresenceHours ?? ''} onChange={(e) => set('maxPresenceHours', e.target.value ? Number(e.target.value) : undefined)} /></Field>
+        <Field label="Reset unidentified count at"><Input type="time" value={o.occupancyResetTime ?? ''} onChange={(e) => set('occupancyResetTime', e.target.value || undefined)} /></Field>
+        {tri('visitorApprovalRequired', 'Visitors need approval')}
+        {tri('requireCleanEvidence', 'Absence needs complete evidence')}
+      </div>
+      <ErrorNote error={action.error} />
+      <div className="flex items-center gap-3">
+        <Button type="submit" busy={action.busy}>Save branch rules</Button>
+        {saved && <span role="status" className="text-sm text-muted">Saved.</span>}
+      </div>
+    </form>
+  );
+}
+
+function Privacy() {
+  const { s, set, save, action, saved } = useOrgSettings();
+  const { me, structure } = useWf();
+  const original = structure.organisation.settings!;
+  const textChanged = s.consentText !== original.consentText;
+  const days = (key: keyof WfSettings['retention'], label: string) => (
+    <Field label={label}><Input type="number" min={1} max={3650} value={s.retention[key]} onChange={(e) => set({ retention: { ...s.retention, [key]: Number(e.target.value) } })} /></Field>
+  );
+  return (
+    <form
+      className="space-y-4"
+      onSubmit={(e) => {
+        e.preventDefault();
+        save({
+          faceRecognition: s.faceRecognition,
+          ...(textChanged && { consentText: s.consentText }),
+          consentVersion: s.consentVersion,
+          retention: s.retention,
+          acceptThreshold: s.acceptThreshold,
+          reviewThreshold: s.reviewThreshold,
+          minVotes: s.minVotes,
+          minFacePx: s.minFacePx,
+          minSharpness: s.minSharpness,
+        });
+      }}
+    >
+      <Notice>
+        Face templates are biometric personal data. Before switching recognition on, confirm your obligations under the Digital Personal Data Protection Act and its rules with a qualified adviser. These controls help; they do not make a deployment compliant. There is no liveness or anti-spoofing check.
+      </Notice>
+      <Panel title="Facial recognition">
+        <label className="flex items-center gap-2 text-sm">
+          <Switch label="Facial recognition" checked={s.faceRecognition} disabled={!me.faceRecognitionAvailable} onChange={(faceRecognition) => set({ faceRecognition })} />
+          {me.faceRecognitionAvailable ? (s.faceRecognition ? 'On, for employees who consent and are enrolled' : 'Off: people are counted, nobody is identified') : 'Disabled on this server'}
+        </label>
+        <div className="mt-3 space-y-3">
+          <Field label="Consent notice shown to employees"><textarea className="min-h-28 w-full rounded-md border border-line bg-canvas p-3 text-sm" value={s.consentText} minLength={20} maxLength={5000} onChange={(e) => set({ consentText: e.target.value })} /></Field>
+          <Field label="Notice version" hint={textChanged ? 'The text changed: give it a new version.' : 'Recorded with each consent.'}><Input required value={s.consentVersion} onChange={(e) => set({ consentVersion: e.target.value })} className="!w-48" /></Field>
+        </div>
+        <details className="mt-3">
+          <summary className="min-h-11 cursor-pointer text-sm text-muted sm:min-h-0">Matching thresholds</summary>
+          <p className="my-2 text-xs text-faint">Scores are cosine similarity, not probabilities. Test on your own cameras before relying on them.</p>
+          <div className="grid gap-3 sm:grid-cols-5">
+            <Field label="Accept at"><Input type="number" step={0.01} min={0.3} max={0.9} value={s.acceptThreshold} onChange={(e) => set({ acceptThreshold: Number(e.target.value) })} /></Field>
+            <Field label="Review at"><Input type="number" step={0.001} min={0.2} max={0.9} value={s.reviewThreshold} onChange={(e) => set({ reviewThreshold: Number(e.target.value) })} /></Field>
+            <Field label="Agreeing frames"><Input type="number" min={1} max={10} value={s.minVotes} onChange={(e) => set({ minVotes: Number(e.target.value) })} /></Field>
+            <Field label="Min face (px)"><Input type="number" min={32} max={400} value={s.minFacePx} onChange={(e) => set({ minFacePx: Number(e.target.value) })} /></Field>
+            <Field label="Min sharpness"><Input type="number" min={0} max={2000} value={s.minSharpness} onChange={(e) => set({ minSharpness: Number(e.target.value) })} /></Field>
+          </div>
+        </details>
+      </Panel>
+      <Panel title="Retention (days)">
+        <div className="grid gap-3 sm:grid-cols-5">
+          {days('unidentifiedDays', 'Unidentified sightings')}
+          {days('eventsDays', 'Entry and exit records')}
+          {days('visitorDays', 'Visitor personal details')}
+          {days('reportsDays', 'Summaries')}
+          {days('notificationsDays', 'Notifications')}
+        </div>
+        <p className="mt-2 text-xs text-faint">Daily attendance records are kept. Face templates are deleted as soon as consent is withdrawn or an employee leaves.</p>
+      </Panel>
+      <ErrorNote error={action.error} />
+      <div className="flex items-center gap-3">
+        <Button type="submit" variant="primary" busy={action.busy}>Save privacy settings</Button>
+        {saved && <span role="status" className="text-sm text-muted">Saved.</span>}
+      </div>
+    </form>
+  );
+}
+
+function HealthPanel() {
+  const { api } = useWf();
+  const health = useData(() => api.get<Health>('/health'), []);
+  return (
+    <Resource state={health}>
+      {(h) => (
+        <>
+          <Table
+            empty="No sites assigned."
+            head={['Site', 'Edge agent', 'Last report', 'Face recognition', 'Templates', 'Queued', 'Dropped']}
+            rows={h.edges.map((e) => ({
+              key: e.siteId,
+              cells: [
+                e.siteName,
+                e.mode !== 'edge' ? 'Central site' : <span className="inline-flex items-center gap-2"><Dot tone={e.online ? 'live' : 'off'} />{e.online ? 'Connected' : 'Offline'}</span>,
+                formatTime(e.reportedAt),
+                e.status?.reason ?? e.status?.faceReason ?? (e.status ? (e.status.templates ? 'Ready' : 'Not in use') : '—'),
+                e.status?.templates ?? 0,
+                e.queued,
+                e.dropped,
+              ],
+            }))}
+          />
+          <Table
+            empty="No attendance cameras configured."
+            head={['Camera', 'Frames', 'Last frame', 'Inference', 'Errors']}
+            rows={h.cameras.map((c) => ({
+              key: c.cameraId,
+              cells: [
+                c.name,
+                <span className="inline-flex items-center gap-2"><Dot tone={c.online ? 'live' : 'off'} />{c.online ? 'Arriving' : 'Not arriving'}</span>,
+                formatTime(c.lastFrameAt),
+                c.avgInferenceMs ? `${c.avgInferenceMs} ms` : '—',
+                c.errors ? `${c.errors}: ${c.lastError ?? ''}` : '0',
+              ],
+            }))}
+          />
+        </>
+      )}
+    </Resource>
+  );
+}

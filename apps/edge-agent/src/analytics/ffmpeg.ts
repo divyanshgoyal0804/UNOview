@@ -18,7 +18,7 @@ export function checkFfmpeg(path: string): string | null {
 export const clampFps = (fps: number): number => Math.min(5, Math.max(1, Number.isFinite(fps) ? fps : 2));
 
 /** Arguments for one camera: RTSP over TCP, scaled to 640 px wide keeping aspect, `fps` frames/s, raw rgb24 on stdout. */
-export function ffmpegArgs(input: string, fps: number): string[] {
+export function ffmpegArgs(input: string, fps: number, width?: number): string[] {
   const rtsp = /^rtsp:\/\//i.test(input);
   return [
     '-hide_banner',
@@ -32,7 +32,8 @@ export function ffmpegArgs(input: string, fps: number): string[] {
     '-sn',
     '-dn',
     '-vf',
-    `scale=${FRAME_WIDTH}:-2`,
+    // A wider frame is never upscaled from a small stream.
+    width ? `scale='min(${width},iw)':-2` : `scale=${FRAME_WIDTH}:-2`,
     '-r',
     String(clampFps(fps)),
     '-f',
@@ -57,6 +58,8 @@ export const scrub = (text: string): string => text.replace(/(\w+:\/\/)[^/@\s]+@
 export interface FfmpegSourceOptions {
   ffmpeg: string;
   fps: number;
+  /** Maximum frame width (default 640, always scaled to it). */
+  width?: number;
   /**
    * Where to read from. Production: an RTSP URL of the local proxy session (no camera credentials), plus a
    * `close` that tears the session down. Tests: a file path.
@@ -95,7 +98,7 @@ export class FfmpegFrameSource implements FrameSource {
       void Promise.resolve(close?.()).catch(() => undefined);
       return;
     }
-    const proc = spawn(this.opts.ffmpeg, ffmpegArgs(input, this.opts.fps), { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    const proc = spawn(this.opts.ffmpeg, ffmpegArgs(input, this.opts.fps, this.opts.width), { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     this.proc = proc;
     const stall = this.opts.stallMs ?? 20_000;
     const kick = () => {

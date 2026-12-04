@@ -22,6 +22,8 @@ COPY --from=build /app/packages/device-sdk/dist packages/device-sdk/dist
 COPY --from=build /app/apps/edge-agent/package.json apps/edge-agent/
 COPY --from=build /app/apps/edge-agent/dist apps/edge-agent/dist
 WORKDIR /app/apps/edge-agent
+# Unsent attendance events are kept here; mount a volume to keep them across container replacement.
+RUN mkdir -p .edge && chown node .edge
 USER node
 EXPOSE 8555
 CMD ["node", "dist/main.js"]

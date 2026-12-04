@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router';
 import { useAlerts } from '../lib/alerts';
+import { request } from '../lib/api';
+import type { WfMe } from '../lib/wf';
 import { useAuth } from '../lib/auth';
 import { Icon, Logo } from './icons';
 import { Toasts } from './Toasts';
@@ -25,6 +27,7 @@ const ADMIN: NavItem[] = [
   { to: '/rules', label: 'Alert rules', icon: 'rules' },
   { to: '/settings', label: 'Settings', icon: 'settings' },
 ];
+const WORKFORCE: NavItem = { to: '/workforce', label: 'Workforce Intelligence', icon: 'workforce' };
 /** Personal settings, for everyone. */
 const ME: NavItem[] = [{ to: '/notifications', label: 'Notifications', icon: 'phone' }];
 
@@ -40,6 +43,13 @@ export function Shell() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [moreOpen]);
+
+  // The workforce section appears only for people who have a part in it.
+  const [workforce, setWorkforce] = useState(admin);
+  useEffect(() => {
+    request<WfMe>('GET', '/api/wf/me').then((me) => setWorkforce(me.platformAdmin || me.orgs.length > 0)).catch(() => undefined);
+  }, [user?.id]);
+  const main = workforce ? [...MAIN, WORKFORCE] : MAIN;
 
   const { unread } = useAlerts();
   const badgeFor = (i: NavItem) => (i.to === '/alerts' ? unread : 0);
@@ -65,7 +75,7 @@ export function Shell() {
     </li>
   );
 
-  const moreActive = ['/', ...ME.map((a) => a.to), ...ADMIN.map((a) => a.to)].some((p) => (p === '/' ? location.pathname === '/' : location.pathname.startsWith(p)));
+  const moreActive = ['/', '/workforce', ...ME.map((a) => a.to), ...ADMIN.map((a) => a.to)].some((p) => (p === '/' ? location.pathname === '/' : location.pathname.startsWith(p)));
   const tabCls = (active: boolean) => `flex h-14 flex-1 flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${active ? 'text-accent' : 'text-muted'}`;
 
   return (
@@ -76,7 +86,7 @@ export function Shell() {
           <Logo className="size-8 shrink-0" />
           <span className="hidden text-lg font-semibold tracking-tight lg:inline">UNOview</span>
         </div>
-        <ul className="flex flex-col gap-1">{MAIN.map(sidebarLink)}</ul>
+        <ul className="flex flex-col gap-1">{main.map(sidebarLink)}</ul>
         {admin && (
           <>
             <div className="mx-2 my-3 border-t border-line" />
@@ -149,7 +159,7 @@ export function Shell() {
               </div>
             </div>
             <ul className="border-t border-line pt-2">
-              {[MAIN[0]!, ...ME, ...(admin ? ADMIN : [])].map((i) => (
+              {[MAIN[0]!, ...(workforce ? [WORKFORCE] : []), ...ME, ...(admin ? ADMIN : [])].map((i) => (
                 <li key={i.to}>
                   <NavLink to={i.to} end={i.end ?? false} className={({ isActive }) => `flex h-12 items-center gap-3 rounded-md px-3 text-base ${isActive ? 'bg-raised text-ink' : 'text-ink'}`}>
                     <Icon name={i.icon} className="size-5 text-muted" />

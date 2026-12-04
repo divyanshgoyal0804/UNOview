@@ -5,3 +5,5 @@ models/
 *.log
 hw-reports/
 .superpowers/
+.edge/
+.env.edge

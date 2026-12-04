@@ -241,6 +241,13 @@ Acknowledge / Resolve, and **View recording** (opens playback 10 seconds before 
 
 ---
 
+## Workforce Intelligence (attendance, visitors, occupancy)
+
+Update the server and the edge laptop (run the setup script again: it also downloads the face models), then follow
+[docs/WORKFORCE.md](docs/WORKFORCE.md) — configuration, privacy, and a step-by-step test on the CP Plus NVR.
+
+---
+
 ## Part 9 — Troubleshooting
 
 | Problem | What to do |

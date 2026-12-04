@@ -308,6 +308,29 @@ export class PushService {
     return { attempted: outcomes.length, delivered: outcomes.filter((o) => o === 'ok').length, removed: outcomes.filter((o) => o === 'gone').length };
   }
 
+  /** Non-alert notifications (workforce) to specific users, honouring their on/off and quiet-hour settings. */
+  async sendToUsers(userIds: string[], message: { title: string; body: string; severity: Severity; tag: string; url: string }): Promise<number> {
+    if (!userIds.length) return 0;
+    const { db, config } = this.deps;
+    const { rows } = await db.query(
+      `SELECT s.id, s.user_id, s.endpoint, s.p256dh, s.auth FROM push_subscriptions s JOIN users u ON u.id = s.user_id
+       WHERE NOT u.disabled AND s.user_id = ANY($1::uuid[])`,
+      [userIds],
+    );
+    if (!rows.length) return 0;
+    const now = (this.deps.now ?? (() => new Date()))();
+    const settings = new Map<string, NotificationSettings>();
+    for (const id of new Set(rows.map((r) => r.user_id as string))) settings.set(id, await this.getSettings(id));
+    const payload = JSON.stringify({ alertId: null, cameraName: null, at: now.toISOString(), ...message });
+    const critical = message.severity === 'critical';
+    const targets = (rows as SubRow[]).filter((r) => {
+      const s = settings.get(r.user_id)!;
+      return s.enabled && (critical || !s.quietHours || !inQuietHours(s.quietHours, now, config.SITE_TIMEZONE));
+    });
+    const outcomes = await Promise.all(targets.map((t) => this.deliver(t, payload, critical)));
+    return outcomes.filter((o) => o === 'ok').length;
+  }
+
   /** Send a test notification to every device of one user. */
   async sendTest(userId: string): Promise<{ sent: number; failed: number; removed: number }> {
     const { rows } = await this.deps.db.query('SELECT id, user_id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = $1', [userId]);

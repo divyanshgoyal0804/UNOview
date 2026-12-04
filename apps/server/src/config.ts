@@ -87,6 +87,15 @@ const schema = z.object({
   RTSP_PROXY_ADVERTISE_HOST: z.string().default('127.0.0.1'),
   RTSP_PROXY_ALLOWED_CLIENTS: csv([]),
 
+  /** Master switch for facial recognition. Organisations must additionally opt in. */
+  WORKFORCE_FACE_RECOGNITION: bool(true),
+  /** Separate key for face templates; defaults to CREDENTIAL_ENCRYPTION_KEY. */
+  BIOMETRIC_ENCRYPTION_KEY: z.string().optional(),
+  BIOMETRIC_ENCRYPTION_KEY_PREVIOUS: z.string().optional(),
+  /** Optional e-mail delivery for daily summaries, e.g. smtps://user:pass@smtp.example.com:465 */
+  SMTP_URL: z.string().optional(),
+  SMTP_FROM: z.string().default('unoview@localhost'),
+
   /** Serve the built web UI from this directory (production single-origin deployment). */
   WEB_DIST_DIR: z.string().optional(),
 });

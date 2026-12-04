@@ -24,3 +24,4 @@ export * from './events/dahua-event-stream.js';
 export * from './adapters/vendors/dahua-events.js';
 export * from './analytics/schedule.js';
 export * from './analytics/config.js';
+export * from './workforce/types.js';

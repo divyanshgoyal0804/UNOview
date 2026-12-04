@@ -78,7 +78,7 @@ export async function startTestServer(env: Record<string, string> = {}, opts: Bu
   });
   const mtx = new FakeMediaMtx();
   const db = createPool(dbUrl);
-  const built = await buildApp(config, { mediamtx: mtx, logger: false, db, disableHealthMonitor: true, disableEventWatch: true, ...opts });
+  const built = await buildApp(config, { mediamtx: mtx, logger: false, db, disableHealthMonitor: true, disableEventWatch: true, disableWorkforceJobs: true, ...opts });
   return {
     built,
     mtx,

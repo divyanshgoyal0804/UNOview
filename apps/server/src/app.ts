@@ -36,6 +36,11 @@ import { PlaybackManager } from './modules/playback/playback-manager.js';
 import { playbackRoutes } from './modules/playback/routes.js';
 import { ptzRoutes } from './modules/ptz/routes.js';
 import { systemRoutes } from './modules/system/routes.js';
+import { createWorkforce } from './modules/workforce/module.js';
+import type { Mailer } from './modules/workforce/mailer.js';
+import { workforceAdminRoutes } from './modules/workforce/routes/admin.js';
+import { workforcePeopleRoutes } from './modules/workforce/routes/people.js';
+import { workforcePremisesRoutes } from './modules/workforce/routes/premises.js';
 
 export interface BuildOptions {
   db?: Db;
@@ -50,6 +55,10 @@ export interface BuildOptions {
   pushSender?: PushSender;
   /** Injectable clock for notification quiet hours (tests). */
   now?: () => Date;
+  /** Do not run the periodic workforce jobs (tests call them directly). */
+  disableWorkforceJobs?: boolean;
+  /** Replace SMTP delivery (tests). */
+  mailer?: Mailer;
 }
 
 export interface BuiltApp {
@@ -73,7 +82,7 @@ export async function buildApp(config: AppConfig, opts: BuildOptions = {}): Prom
             level: config.LOG_LEVEL,
             // Defence in depth: never log secrets even if someone logs a request object.
             redact: {
-              paths: ['req.headers.authorization', 'req.headers.cookie', 'res.headers["set-cookie"]', '*.password', '*.pass', '*.credentials', 'credentials', 'password'],
+              paths: ['req.headers.authorization', 'req.headers.cookie', 'res.headers["set-cookie"]', '*.password', '*.pass', '*.images', '*.jpegBase64', '*.contentBase64', '*.templates', '*.credentials', 'credentials', 'password'],
               censor: '[redacted]',
             },
           },
@@ -169,11 +178,13 @@ export async function buildApp(config: AppConfig, opts: BuildOptions = {}): Prom
     motionThreshold: config.ANALYTICS_MOTION_THRESHOLD,
     timezone: config.SITE_TIMEZONE,
   });
+  const workforce = createWorkforce({ db, config, devices, edge, push, log: app.log, ...(opts.mailer && { mailer: opts.mailer }), ...(opts.now && { now: opts.now }) });
   rules.onChange = (siteId) => analytics.schedule(siteId);
   devices.onDeviceChanged = ({ deviceId, siteId, kind }) => {
     if (kind === 'removed') void events.removeDevice(deviceId, siteId);
     else void events.syncDevice(deviceId, { reset: true });
     analytics.schedule(siteId);
+    workforce.config.schedule(siteId);
   };
   edge.setEventSink({
     onEvent: (siteId, event) => events.ingest(event, { siteId }),
@@ -181,7 +192,10 @@ export async function buildApp(config: AppConfig, opts: BuildOptions = {}): Prom
     onConnected: (siteId) => {
       void events.syncSite(siteId);
       void analytics.push(siteId);
+      void workforce.config.push(siteId);
     },
+    onWorkforceEvents: (siteId, batch) => workforce.ingest.ingest(siteId, batch),
+    onWorkforceHealth: (siteId, health) => void workforce.ingest.health(siteId, health).catch((err) => app.log.warn({ err: (err as Error).message }, 'workforce health not stored')),
   });
 
   const ctx: AppContext = {
@@ -205,6 +219,7 @@ export async function buildApp(config: AppConfig, opts: BuildOptions = {}): Prom
     analytics,
     push,
     snapshotLinks,
+    workforce,
   };
 
   const bootstrap = await auth.ensureBootstrapAdmin(config.BOOTSTRAP_ADMIN_USERNAME, config.BOOTSTRAP_ADMIN_PASSWORD);
@@ -213,7 +228,7 @@ export async function buildApp(config: AppConfig, opts: BuildOptions = {}): Prom
 
   await app.register(cookie);
   await app.register(rateLimit, { max: 600, timeWindow: '1 minute' });
-  await app.register(websocket, { options: { maxPayload: 4 * 1024 * 1024 } });
+  await app.register(websocket, { options: { maxPayload: 8 * 1024 * 1024 } });
 
   app.decorateRequest('user', null);
   app.addHook('onRequest', async (req, reply) => {
@@ -273,6 +288,9 @@ export async function buildApp(config: AppConfig, opts: BuildOptions = {}): Prom
   await alertRoutes(app, ctx);
   await pushRoutes(app, ctx);
   await edgeRoutes(app, ctx);
+  await workforceAdminRoutes(app, ctx);
+  await workforcePeopleRoutes(app, ctx);
+  await workforcePremisesRoutes(app, ctx);
   await systemRoutes(app, ctx, proxy);
 
   // Production: serve the built SPA from the same origin.
@@ -287,6 +305,7 @@ export async function buildApp(config: AppConfig, opts: BuildOptions = {}): Prom
   const health = new HealthMonitor({ devices, gateways, log: app.log, intervalMs: config.HEALTH_CHECK_INTERVAL_SEC * 1000 });
   ctx.health = health;
   if (!opts.disableHealthMonitor) health.start();
+  if (!opts.disableWorkforceJobs) workforce.jobs.start();
 
   const purge = setInterval(() => void auth.purgeExpiredSessions().catch(() => undefined), 3600_000);
   purge.unref();
@@ -315,6 +334,8 @@ export async function buildApp(config: AppConfig, opts: BuildOptions = {}): Prom
       push.stop();
       alerts.closeAllStreams();
       analytics.stop();
+      workforce.config.stop();
+      workforce.jobs.stop();
       health.stop();
       await app.close();
       await playback.close();

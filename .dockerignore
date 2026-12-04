@@ -3,3 +3,6 @@
 .env
 *.log
 .git
+.edge
+.env.edge
+models

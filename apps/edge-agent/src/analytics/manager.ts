@@ -20,6 +20,8 @@ export interface AnalyticsManagerOptions {
   /** Non-null = analytics is off on this machine (FFmpeg or model missing); the config is accepted and ignored. */
   disabledReason?: string | null;
   metricsIntervalMs?: number;
+  /** Share one inference queue with other users of the detector (workforce). */
+  scheduler?: InferenceScheduler;
   forceIntervalMs?: number;
   /** Backoff after a source exit (tests shorten it). */
   backoff?: { minMs: number; maxMs: number };
@@ -166,7 +168,7 @@ export class AnalyticsManager {
   private closed = false;
 
   constructor(readonly opts: AnalyticsManagerOptions) {
-    this.scheduler = new InferenceScheduler(() => (this.detector ??= opts.loadDetector().catch((err) => {
+    this.scheduler = opts.scheduler ?? new InferenceScheduler(() => (this.detector ??= opts.loadDetector().catch((err) => {
       this.detector = null; // retry on the next frame
       throw err;
     })));
@@ -215,7 +217,7 @@ export class AnalyticsManager {
   async close(): Promise<void> {
     this.closed = true;
     this.stopAll();
-    this.scheduler.close();
+    if (!this.opts.scheduler) this.scheduler.close();
     const d = await this.detector?.catch(() => null);
     await d?.close?.();
   }

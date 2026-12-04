@@ -12,6 +12,9 @@ import {
   type AnalyticsStatus,
   type DeviceEvent,
   type WatchState,
+  type FaceExtractResult,
+  type WorkforceConfig,
+  type WorkforceStatus,
 } from '@unoview/device-sdk';
 import type { FastifyBaseLogger } from 'fastify';
 import type { WebSocket } from 'ws';
@@ -29,6 +32,9 @@ export interface EdgeEventSink {
   onWatchState(siteId: string, deviceKey: string, state: WatchState, message?: string): void;
   /** The agent said hello (connected and protocol-compatible). */
   onConnected(siteId: string): void;
+  /** Attendance observations; resolves with the event ids the agent may forget. */
+  onWorkforceEvents?(siteId: string, events: unknown[]): Promise<string[]>;
+  onWorkforceHealth?(siteId: string, health: unknown): void;
 }
 
 interface Pending {
@@ -148,12 +154,34 @@ export class EdgeConnection {
       if (msg.ok) p.resolve(msg.result);
       else p.reject(rpcErrorToDeviceError(msg.error));
     }
+    if (msg.type === 'workforce') {
+      if (!this.hello || !Array.isArray(msg.events)) return;
+      void this.sink()
+        ?.onWorkforceEvents?.(this.siteId, msg.events)
+        .then((ids) => {
+          if (ids.length && this.socket.readyState === this.socket.OPEN) this.socket.send(encodeMessage({ type: 'workforceAck', ids }));
+        })
+        .catch((err) => this.log.warn({ agentId: this.agentId, err: (err as Error).message }, 'workforce events not stored'));
+      return;
+    }
+    if (msg.type === 'workforceHealth') {
+      if (this.hello) this.sink()?.onWorkforceHealth?.(this.siteId, msg.health);
+      return;
+    }
     // Edge agents may not send requests to the central service.
   }
 
   /** Push the analytics configuration (credentials inside; the socket is the authenticated WSS). */
   setAnalyticsConfig(config: AnalyticsConfig): Promise<AnalyticsStatus> {
     return this.call('setAnalyticsConfig', [config]);
+  }
+
+  setWorkforceConfig(config: WorkforceConfig): Promise<WorkforceStatus> {
+    return this.call('setWorkforceConfig', [config]);
+  }
+
+  faceExtract(jpegBase64: string): Promise<FaceExtractResult> {
+    return this.call('faceExtract', [jpegBase64]);
   }
 
   call(method: RpcMethod, params: unknown[]): Promise<any> {
@@ -251,6 +279,18 @@ export class EdgeHub {
     const conn = this.connections.get(siteId);
     if (!conn) return Promise.reject(unavailable('the edge agent for this site is offline'));
     return conn.setAnalyticsConfig(config);
+  }
+
+  setWorkforceConfig(siteId: string, config: WorkforceConfig): Promise<WorkforceStatus> {
+    const conn = this.connections.get(siteId);
+    if (!conn) return Promise.reject(unavailable('the edge agent for this site is offline'));
+    return conn.setWorkforceConfig(config);
+  }
+
+  faceExtract(siteId: string, jpegBase64: string): Promise<FaceExtractResult> {
+    const conn = this.connections.get(siteId);
+    if (!conn) return Promise.reject(unavailable('the edge agent for this site is offline'));
+    return conn.faceExtract(jpegBase64);
   }
 
   isOnline(siteId: string): boolean {

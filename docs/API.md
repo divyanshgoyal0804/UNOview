@@ -138,6 +138,9 @@ Any signed-in user. A user is pushed an alert only when they may watch its camer
 | POST | `/push/test` | send a test notification to the caller's devices: `{sent, failed, removed}` |
 | GET/PUT | `/push/settings` | `{enabled, minSeverity, siteIds: uuid[]\|null, cameraIds: uuid[]\|null, quietHours: {start:'HH:MM', end:'HH:MM', timezone?}\|null}`; GET also returns `options: {sites, cameras}` (only what the user may watch) |
 
+## Workforce Intelligence
+See [WORKFORCE.md](WORKFORCE.md#8-api).
+
 ## System
 | Method | Path | Role |
 |---|---|---|

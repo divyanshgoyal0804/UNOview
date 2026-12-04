@@ -83,6 +83,12 @@ const paths: Record<string, ReactNode> = {
       <path d="M11 18h2" />
     </>
   ),
+  workforce: (
+    <>
+      <circle cx="9" cy="8" r="3.2" />
+      <path d="M3.5 19a5.5 5.5 0 0 1 11 0M16 5.5a3 3 0 0 1 0 5.6M17.5 14a5 5 0 0 1 3 4.6" />
+    </>
+  ),
   trash: <path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13M10 11v6M14 11v6" />,
   edit: <path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4" />,
   arrowLeft: <path d="M19 12H5M11 6l-6 6 6 6" />,

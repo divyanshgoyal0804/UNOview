@@ -66,5 +66,9 @@ Overrides via env (MediaMTX convention):
 ### On-edge analytics
 Analytics rules (rule source "analytics") run on the edge agent only: people and vehicles are detected with YOLOX-s (Apache-2.0, CPU, `onnxruntime-node`) on the camera's sub stream (main stream when there is none), read through a local RTSP proxy session by an FFmpeg child process (camera credentials never appear on a command line). Central pushes the configuration (`setAnalyticsConfig` RPC) when the agent connects and after every rule, camera or device change. One inference runs at a time per process; stale frames are dropped. Every 60 s each camera logs `analytics metrics` (frames read/analysed, average inference ms, events). Sites without an edge agent do not run analytics.
 
+## Workforce Intelligence
+Server (`WORKFORCE_FACE_RECOGNITION`, `BIOMETRIC_ENCRYPTION_KEY[_PREVIOUS]`, `SMTP_URL`, `SMTP_FROM`) and edge
+(`WORKFORCE_*`) variables are listed in [WORKFORCE.md](WORKFORCE.md#3-setup).
+
 ## Browser ICE (server)
 `WEBRTC_STUN_URLS` (default `stun:stun.l.google.com:19302`), `TURN_URLS`, `TURN_SHARED_SECRET` (coturn `use-auth-secret`, 1 h credentials) back `GET /api/media/ice-servers`. See `docs/REMOTE_ACCESS.md`.

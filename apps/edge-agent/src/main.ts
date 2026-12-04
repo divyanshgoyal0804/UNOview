@@ -1,8 +1,11 @@
 import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { DEFAULT_ALLOWED_CIDRS, DEFAULT_DENIED_CIDRS, DeviceRuntime, LocalMediaGateway, MediaMtxClient, NetworkPolicy, RtspReplayProxy } from '@unoview/device-sdk';
 import { z } from 'zod';
 import { EdgeAgent } from './agent.js';
 import { createEdgeAnalytics } from './analytics/index.js';
+import { createEdgeWorkforce } from './workforce/index.js';
+import { faceModelProblem, loadFaceEngine } from './workforce/models.js';
 
 const csv = (d: string[]) => z.string().optional().transform((v) => (v ? v.split(',').map((s) => s.trim()).filter(Boolean) : d));
 
@@ -29,6 +32,12 @@ const env = z
     ANALYTICS_MODEL_PATH: z.string().optional(),
     ANALYTICS_SCORE_THRESHOLD: z.coerce.number().min(0.05).max(0.99).default(0.4),
     ANALYTICS_THREADS: z.coerce.number().int().min(1).max(32).optional(),
+    /** Workforce: set to `false` to forbid face processing on this machine (people are still counted). */
+    WORKFORCE_FACE_RECOGNITION: z.string().optional(),
+    WORKFORCE_FACE_MODEL_DIR: z.string().default('models'),
+    WORKFORCE_FACE_THREADS: z.coerce.number().int().min(1).max(32).optional(),
+    /** Where attendance events wait while central is unreachable. */
+    WORKFORCE_OUTBOX_FILE: z.string().default(path.join('.edge', 'workforce-outbox.jsonl')),
   })
   .parse(process.env);
 
@@ -71,17 +80,33 @@ const analytics = createEdgeAnalytics({
   scoreThreshold: env.ANALYTICS_SCORE_THRESHOLD,
   ...(env.ANALYTICS_THREADS && { threads: env.ANALYTICS_THREADS }),
 });
+const faceDir = path.resolve(env.WORKFORCE_FACE_MODEL_DIR);
+const faceEnabled = !['0', 'false', 'no', 'off'].includes((env.WORKFORCE_FACE_RECOGNITION ?? '').toLowerCase());
+const faceProblem = faceEnabled ? faceModelProblem(faceDir) : null;
+if (faceProblem) log('warn', `face recognition unavailable: ${faceProblem}`);
+const workforce = createEdgeWorkforce({
+  scheduler: analytics.scheduler,
+  openSource: (cam) => analytics.openSource(cam, cam.fps, cam.frameWidth),
+  loadFaces: () => loadFaceEngine(faceDir, env.WORKFORCE_FACE_THREADS),
+  faceEnabled,
+  send: (message) => agent?.send(message) ?? false,
+  outboxFile: path.resolve(env.WORKFORCE_OUTBOX_FILE),
+  log,
+});
 agent = new EdgeAgent({
   centralUrl: env.CENTRAL_URL,
   token: env.EDGE_TOKEN,
   mediaHost: env.EDGE_MEDIA_HOST,
   gateway: runtime,
   analytics: analytics.handler,
+  workforce: workforce.handler,
+  onWorkforceAck: workforce.onAck,
   ...(media && { media }),
   ...(env.CENTRAL_CA_FILE && { ca: readFileSync(env.CENTRAL_CA_FILE, 'utf8') }),
   onDisconnect: () => {
     runtime.stopAllWatches();
     analytics.stop(); // central pushes the config again after reconnecting
+    workforce.onDisconnect(); // attendance cameras keep running; events queue until central is back
   },
   log,
 });
@@ -91,6 +116,7 @@ log('info', 'edge agent started', { proxyPort: proxy.listeningPort, central: new
 for (const sig of ['SIGINT', 'SIGTERM'] as const) {
   process.on(sig, async () => {
     agent?.stop();
+    await workforce.close();
     await analytics.close();
     await runtime.close();
     await proxy.stop();

@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router';
 import { Shell } from './components/Shell';
 import { Loading } from './components/ui';
@@ -15,6 +16,9 @@ import { PlaybackPage } from './pages/Playback';
 import { RuleEditorPage, RulesPage } from './pages/Rules';
 import { SettingsPage } from './pages/Settings';
 
+/** Loaded on first visit: most people only watch cameras. */
+const WorkforceLayout = lazy(() => import('./pages/workforce/Layout').then((m) => ({ default: m.WorkforceLayout })));
+
 function Routed() {
   const { user, ready } = useAuth();
   if (!ready) return <Loading label="Starting" />;
@@ -31,6 +35,7 @@ function Routed() {
         <Route path="alerts/:id" element={<AlertDetailPage />} />
         <Route path="notifications" element={<NotificationsPage />} />
         <Route path="cameras/:id" element={<CameraDetailPage />} />
+        <Route path="workforce/*" element={<Suspense fallback={<Loading />}><WorkforceLayout /></Suspense>} />
         {admin && (
           <>
             <Route path="devices" element={<DevicesPage />} />

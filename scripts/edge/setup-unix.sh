@@ -68,6 +68,21 @@ if [ ! -f "$MODEL" ] || [ "$(sha256_of "$MODEL")" != "$YOLOX_SHA256" ]; then
   fi
   rm -f "$mtmp"
 fi
+# --- Workforce face recognition models from the OpenCV Zoo (YuNet: MIT, SFace: Apache-2.0), pinned commit and SHA-256.
+# Optional: without them people are still counted but never identified. Set WORKFORCE_FACE_RECOGNITION=false to skip.
+ZOO="https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models"
+fetch_model() { # url sha256 destination
+  [ -f "$3" ] && [ "$(sha256_of "$3")" = "$2" ] && return 0
+  local t; t="$(mktemp)"
+  if curl -fsSL "$1" -o "$t" && [ "$(sha256_of "$t")" = "$2" ]; then install -m 644 "$t" "$3"
+  else echo "warning: could not download/verify $(basename "$3"); face recognition will stay off" >&2; fi
+  rm -f "$t"
+}
+if [ "${WORKFORCE_FACE_RECOGNITION:-true}" != "false" ]; then
+  echo "Checking the face models (~37 MB on first run)..."
+  fetch_model "$ZOO/face_detection_yunet/face_detection_yunet_2023mar.onnx" 8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4 "$ROOT/models/face_detection_yunet_2023mar.onnx"
+  fetch_model "$ZOO/face_recognition_sface/face_recognition_sface_2021dec.onnx" 0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79 "$ROOT/models/face_recognition_sface_2021dec.onnx"
+fi
 if [ -n "${FFMPEG_PATH:-}" ] || command -v ffmpeg >/dev/null; then
   echo "FFmpeg: ${FFMPEG_PATH:-$(command -v ffmpeg)}"
 elif [ "$os" = darwin ] && command -v brew >/dev/null; then

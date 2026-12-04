@@ -3,6 +3,7 @@ import { dispatchMediaRpc, mediaErrorCode, MEDIA_RPC_METHODS, type MediaGateway,
 import { MediaMtxError } from '../media/mediamtx-client.js';
 import type { DeviceEvent, WatchState } from '../events/types.js';
 import type { DeviceGateway } from './device-runtime.js';
+import type { WorkforceEvent, WorkforceHealth, WorkforceRpcHandler } from '../workforce/types.js';
 
 /**
  * Edge <-> central wire protocol (JSON over WebSocket, edge dials out).
@@ -43,7 +44,11 @@ export type AnalyticsRpcMethod = (typeof ANALYTICS_RPC_METHODS)[number];
 /** Edge-side handler for `setAnalyticsConfig` (validates the untrusted config itself). */
 export type AnalyticsRpcHandler = (config: unknown) => Promise<unknown>;
 
-export type RpcMethod = DeviceRpcMethod | MediaRpcMethod | AnalyticsRpcMethod;
+/** Central -> edge only; handled by the edge agent's workforce module. */
+export const WORKFORCE_RPC_METHODS = ['setWorkforceConfig', 'faceExtract'] as const;
+export type WorkforceRpcMethod = (typeof WORKFORCE_RPC_METHODS)[number];
+
+export type RpcMethod = DeviceRpcMethod | MediaRpcMethod | AnalyticsRpcMethod | WorkforceRpcMethod;
 
 export type EdgeMessage =
   | { type: 'hello'; protocol: number; agentVersion: string; hostname: string; mediaHost: string }
@@ -51,6 +56,11 @@ export type EdgeMessage =
   | { type: 'event'; event: DeviceEvent }
   /** edge → central: lifecycle of an event watch (e.g. `auth_failed`, so central stops asking). */
   | { type: 'watch'; key: string; state: WatchState; message?: string }
+  /** edge → central: buffered attendance observations. Re-sent until acknowledged; idempotent by `eventId`. */
+  | { type: 'workforce'; events: WorkforceEvent[] }
+  /** central → edge: these event ids are stored (or permanently refused) and may leave the outbox. */
+  | { type: 'workforceAck'; ids: string[] }
+  | { type: 'workforceHealth'; health: WorkforceHealth }
   | { type: 'req'; id: string; method: RpcMethod; params: unknown[] }
   | { type: 'res'; id: string; ok: true; result: unknown }
   | { type: 'res'; id: string; ok: false; error: { code: string; message: string } };
@@ -72,7 +82,12 @@ export function decodeMessage(text: string): EdgeMessage {
 }
 
 /** Execute an RPC request against a local gateway (edge side). */
-export async function dispatchRpc(gateway: DeviceGateway, method: string, params: unknown, media?: MediaGateway, analytics?: AnalyticsRpcHandler): Promise<unknown> {
+export async function dispatchRpc(gateway: DeviceGateway, method: string, params: unknown, media?: MediaGateway, analytics?: AnalyticsRpcHandler, workforce?: WorkforceRpcHandler): Promise<unknown> {
+  if ((WORKFORCE_RPC_METHODS as readonly string[]).includes(method)) {
+    if (!workforce) throw new DeviceError('NOT_SUPPORTED', 'this edge agent has no workforce module');
+    if (!Array.isArray(params)) throw new DeviceError('BAD_RESPONSE', 'RPC params must be an array');
+    return method === 'setWorkforceConfig' ? workforce.setConfig(params[0]) : workforce.extractFace(params[0]);
+  }
   if (method === 'setAnalyticsConfig') {
     if (!analytics) throw new DeviceError('NOT_SUPPORTED', 'this edge agent has no analytics module');
     if (!Array.isArray(params)) throw new DeviceError('BAD_RESPONSE', 'RPC params must be an array');

@@ -75,6 +75,30 @@ if (-not ((Test-Path $Model) -and ((Get-FileHash $Model -Algorithm SHA256).Hash.
     Remove-Item -Force $mtmp -ErrorAction SilentlyContinue
   }
 }
+# --- Workforce face recognition models from the OpenCV Zoo (YuNet: MIT, SFace: Apache-2.0), pinned commit and SHA-256.
+# Optional: without them people are still counted but never identified. Set WORKFORCE_FACE_RECOGNITION=false to skip.
+$Zoo = 'https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models'
+$FaceModels = @(
+  @{ Path = 'face_detection_yunet/face_detection_yunet_2023mar.onnx'; Sha = '8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4' },
+  @{ Path = 'face_recognition_sface/face_recognition_sface_2021dec.onnx'; Sha = '0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79' }
+)
+if ($env:WORKFORCE_FACE_RECOGNITION -ne 'false') {
+  foreach ($m in $FaceModels) {
+    $dest = Join-Path $ModelDir (Split-Path $m.Path -Leaf)
+    if ((Test-Path $dest) -and ((Get-FileHash $dest -Algorithm SHA256).Hash.ToLower() -eq $m.Sha)) { continue }
+    Write-Host "Downloading $(Split-Path $m.Path -Leaf)..."
+    $ftmp = [IO.Path]::GetTempFileName()
+    try {
+      Invoke-WebRequest "$Zoo/$($m.Path)" -OutFile $ftmp
+      if ((Get-FileHash $ftmp -Algorithm SHA256).Hash.ToLower() -ne $m.Sha) { throw 'checksum mismatch' }
+      Move-Item -Force $ftmp $dest
+    } catch {
+      Write-Warning "Could not download/verify a face model ($($_.Exception.Message)); face recognition will stay off."
+    } finally {
+      Remove-Item -Force $ftmp -ErrorAction SilentlyContinue
+    }
+  }
+}
 function Find-Ffmpeg {
   if ($env:FFMPEG_PATH -and (Test-Path $env:FFMPEG_PATH)) { return $env:FFMPEG_PATH }
   $cmd = Get-Command ffmpeg -ErrorAction SilentlyContinue

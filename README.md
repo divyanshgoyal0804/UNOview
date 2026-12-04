@@ -153,3 +153,8 @@ unchanged: the key is needed to decrypt saved device credentials.
 * [Deployment](docs/DEPLOYMENT.md) — local, Docker, edge/remote, HTTPS
 * [Implementation status](docs/IMPLEMENTATION_STATUS.md) — what is done, how it was verified, test results, limitations, remaining tasks
 * [Hardware test checklist (CP Plus)](docs/HARDWARE_TEST_CHECKLIST.md)
+
+## Workforce Intelligence
+
+Camera-assisted attendance, visitor management and premises occupancy, with optional consent-based face
+recognition processed on the edge. See [docs/WORKFORCE.md](docs/WORKFORCE.md).

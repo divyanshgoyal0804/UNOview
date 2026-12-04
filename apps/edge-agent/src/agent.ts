@@ -10,6 +10,8 @@ import {
   type DeviceGateway,
   type MediaGateway,
   type WatchState,
+  type EdgeMessage,
+  type WorkforceRpcHandler,
 } from '@unoview/device-sdk';
 import WebSocket from 'ws';
 
@@ -25,6 +27,10 @@ export interface EdgeAgentOptions {
   media?: MediaGateway;
   /** Handles the `setAnalyticsConfig` RPC (on-edge analytics). Refused with NOT_SUPPORTED when absent. */
   analytics?: AnalyticsRpcHandler;
+  /** Handles `setWorkforceConfig` / `faceExtract`. Refused with NOT_SUPPORTED when absent. */
+  workforce?: WorkforceRpcHandler;
+  /** Central stored these attendance events. */
+  onWorkforceAck?: (ids: string[]) => void;
   version?: string;
   /** Pin the central server's TLS certificate authority (PEM). */
   ca?: string;
@@ -72,6 +78,14 @@ export class EdgeAgent {
     return true;
   }
 
+  /** Send a workforce message; false when not connected (the caller keeps it and retries). */
+  send(message: EdgeMessage): boolean {
+    const ws = this.ws;
+    if (!this.connected || !ws || ws.readyState !== WebSocket.OPEN || ws.bufferedAmount > 2 * 1024 * 1024) return false;
+    ws.send(encodeMessage(message));
+    return true;
+  }
+
   sendWatchState(key: string, state: WatchState, message?: string): void {
     const ws = this.ws;
     if (!this.connected || !ws || ws.readyState !== WebSocket.OPEN) return;
@@ -86,7 +100,7 @@ export class EdgeAgent {
     const ws = new WebSocket(this.opts.centralUrl, {
       headers: { Authorization: `Bearer ${this.opts.token}` },
       handshakeTimeout: 10_000,
-      maxPayload: 4 * 1024 * 1024,
+      maxPayload: 8 * 1024 * 1024,
       ...(this.opts.ca && { ca: this.opts.ca }),
     });
     this.ws = ws;
@@ -130,9 +144,13 @@ export class EdgeAgent {
     } catch {
       return;
     }
+    if (msg.type === 'workforceAck') {
+      if (Array.isArray(msg.ids)) this.opts.onWorkforceAck?.(msg.ids.filter((i) => typeof i === 'string'));
+      return;
+    }
     if (msg.type !== 'req') return;
     try {
-      const result = await dispatchRpc(this.opts.gateway, msg.method, msg.params, this.opts.media, this.opts.analytics);
+      const result = await dispatchRpc(this.opts.gateway, msg.method, msg.params, this.opts.media, this.opts.analytics, this.opts.workforce);
       ws.send(encodeMessage({ type: 'res', id: msg.id, ok: true, result: result ?? null }));
     } catch (err) {
       ws.send(encodeMessage({ type: 'res', id: msg.id, ok: false, error: rpcError(err) }));

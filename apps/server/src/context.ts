@@ -15,6 +15,7 @@ import type { AnalyticsConfigService } from './modules/analytics/analytics-confi
 import type { EdgeHub } from './modules/edge/edge-hub.js';
 import type { MediaResolver } from './modules/media/media-resolver.js';
 import type { StreamManager } from './modules/media/stream-manager.js';
+import type { Workforce } from './modules/workforce/module.js';
 import type { PlaybackManager } from './modules/playback/playback-manager.js';
 
 /** Resolves which gateway can reach a site's devices: the local runtime or an edge agent. */
@@ -50,4 +51,5 @@ export interface AppContext {
   /** Signs short-lived alert snapshot links for notifications. */
   snapshotLinks: SnapshotSigner;
   health?: HealthMonitor;
+  workforce: Workforce;
 }

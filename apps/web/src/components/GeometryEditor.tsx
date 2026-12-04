@@ -41,10 +41,14 @@ export function composeGeometry(d: Draft): Geometry | null {
  * Line direction: the arrow marks the crossings that count. `a_to_b` = objects moving towards the right-hand
  * side when looking from A to B (screen view, y down); `b_to_a` = the opposite; `any` = both ways.
  */
-export function GeometryEditor({ cameraId, value, onChange }: { cameraId: string | null; value: Geometry | null; onChange: (g: Geometry | null) => void }) {
-  const [draft, setDraft] = useState<Draft>(() => fromValue(value));
+export function GeometryEditor({ cameraId, value, onChange, lineOnly = false }: { cameraId: string | null; value: Geometry | null; onChange: (g: Geometry | null) => void; lineOnly?: boolean }) {
+  // A line-only editor (entry/exit lines) needs one definite direction, never "both ways".
+  const [draft, setDraft] = useState<Draft>(() => {
+    const d = fromValue(value);
+    return lineOnly && d.direction === 'any' ? { ...d, direction: 'a_to_b' } : d;
+  });
   const draftRef = useRef(draft);
-  const [tool, setTool] = useState<Tool>('zone');
+  const [tool, setTool] = useState<Tool>(lineOnly ? 'line' : 'zone');
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [aspect, setAspect] = useState(16 / 9);
   const [frame, setFrame] = useState<'loading' | 'ok' | 'failed'>('loading');
@@ -171,7 +175,7 @@ export function GeometryEditor({ cameraId, value, onChange }: { cameraId: string
   return (
     <div>
       <div className="mb-3 flex flex-wrap items-center gap-3">
-        <Segmented<Tool>
+        {!lineOnly && <Segmented<Tool>
           label="Drawing tool"
           value={tool}
           onChange={setTool}
@@ -179,7 +183,7 @@ export function GeometryEditor({ cameraId, value, onChange }: { cameraId: string
             { value: 'zone', label: 'Area' },
             { value: 'line', label: 'Line' },
           ]}
-        />
+        />}
         <p className="min-w-0 flex-1 text-sm text-muted" role="status">{hint}</p>
       </div>
 
@@ -272,7 +276,7 @@ export function GeometryEditor({ cameraId, value, onChange }: { cameraId: string
               value={draft.direction}
               onChange={(direction) => apply({ ...draft, direction })}
               options={[
-                { value: 'any', label: 'Both ways' },
+                ...(lineOnly ? [] : [{ value: 'any' as const, label: 'Both ways' }]),
                 { value: 'a_to_b', label: 'One way' },
                 { value: 'b_to_a', label: 'Other way' },
               ]}
