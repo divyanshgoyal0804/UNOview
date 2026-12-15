@@ -1,0 +1,13 @@
+[Unit]
+Description=UNOview edge auto-update (git pull, build, restart, roll back on failure)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=@USER@
+WorkingDirectory=@ROOT@
+EnvironmentFile=@ROOT@/.env.edge
+# Needs sudo for exactly two restarts (see /etc/sudoers.d/unoview-edge), so NoNewPrivileges must stay off here.
+ExecStart=@ROOT@/scripts/edge/update.sh
+TimeoutStartSec=20min

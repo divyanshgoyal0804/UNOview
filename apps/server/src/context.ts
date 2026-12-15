@@ -13,6 +13,7 @@ import type { DeviceService } from './modules/devices/device-service.js';
 import type { HealthMonitor } from './modules/devices/health-monitor.js';
 import type { AnalyticsConfigService } from './modules/analytics/analytics-config.js';
 import type { EdgeHub } from './modules/edge/edge-hub.js';
+import type { EdgeLogService } from './modules/edge/log-service.js';
 import type { MediaResolver } from './modules/media/media-resolver.js';
 import type { StreamManager } from './modules/media/stream-manager.js';
 import type { Workforce } from './modules/workforce/module.js';
@@ -39,6 +40,8 @@ export interface AppContext {
   streams: StreamManager;
   playback: PlaybackManager;
   edge: EdgeHub;
+  /** Log lines shipped from edge machines. */
+  edgeLogs: EdgeLogService;
   rules: RuleService;
   /** Alert store + typed `alert` emitter (notifier hook). */
   alerts: AlertService;

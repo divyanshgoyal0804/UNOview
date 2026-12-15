@@ -1,0 +1,20 @@
+[Unit]
+Description=UNOview edge agent (connects out to the central web interface)
+# Start after the network is really up, and after MediaMTX. It also retries on its own, so a late network is harmless.
+After=network-online.target unoview-mediamtx.service
+Wants=network-online.target unoview-mediamtx.service
+# Never give up restarting: a 24/7 box must come back from any crash.
+StartLimitIntervalSec=0
+
+[Service]
+User=@USER@
+WorkingDirectory=@ROOT@
+EnvironmentFile=@ROOT@/.env.edge
+ExecStart=@NODE@ @ROOT@/apps/edge-agent/dist/main.js
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

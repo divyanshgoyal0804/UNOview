@@ -1,0 +1,19 @@
+[Unit]
+Description=UNOview edge MediaMTX (local video gateway)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+User=@USER@
+WorkingDirectory=@ROOT@
+# Holds the internal MediaMTX credentials (MTX_AUTHINTERNALUSERS_0_*); mode 600, owned by the service user.
+EnvironmentFile=@ROOT@/.env.edge
+ExecStart=@ROOT@/.edge/mediamtx @ROOT@/infra/mediamtx/edge.yml
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

@@ -25,6 +25,7 @@ exits with a list of problems if anything is invalid). See `.env.example`.
 | `HEALTH_CHECK_INTERVAL_SEC` | `60` | Background device health check (one authenticated request per device). `0` disables. Devices with rejected credentials are never retried automatically (NVR account lockout). |
 | `ANALYTICS_FPS` | `2` | On-edge analytics: frames per second analysed per camera (the edge clamps to 1-5). Pushed to edge agents with the analytics config. |
 | `ANALYTICS_MOTION_THRESHOLD` | `0.01` | On-edge analytics: changed-pixel ratio above which the detector runs (otherwise at least every 5 s). |
+| `EDGE_LOG_RETENTION_HOURS` | `72` | Edge machine log lines older than this are deleted hourly (also capped at 200 000 lines per site). |
 | `ALERT_RETENTION_DAYS` | `30` | Alerts (and their snapshots) whose last activity is older are deleted daily. |
 | `SITE_TIMEZONE` | `Asia/Kolkata` | IANA zone for rule schedules that do not name one. |
 | `ALERT_STREAM_HEARTBEAT_MS` | `25000` | Comment heartbeat on `GET /api/alerts/stream`; also how often the stream re-checks its session. |
@@ -54,6 +55,9 @@ Overrides via env (MediaMTX convention):
 | `EDGE_MEDIA_HOST` | `127.0.0.1` | Address the edge MediaMTX uses to reach this agent's RTSP proxy. See `docs/REMOTE_ACCESS.md`. |
 | `EDGE_MEDIAMTX_API_URL` / `EDGE_MEDIAMTX_WEBRTC_URL` | `http://127.0.0.1:9997` / `:8889` | MediaMTX on the edge machine (WebRTC for the remote site). |
 | `EDGE_MEDIAMTX_USER` / `EDGE_MEDIAMTX_PASS` | `unoview` / unset | Internal MediaMTX credentials; remote video is disabled without a password. |
+| `EDGE_LOG_SHIPPING` | on | Send this machine's logs to the web interface (Edge logs). `false` keeps them local. |
+| `EDGE_LOG_JOURNAL_UNITS` | — | Comma-separated systemd units whose journal is shipped too (Linux), e.g. `mediamtx,unoview-edge`. Needs permission to read the journal. |
+| `EDGE_LOG_FILES` | — | Comma-separated plain log files to follow (new lines only). `setup-unix.sh` sets this to the MediaMTX log it writes. |
 | `RTSP_PROXY_LISTEN_HOST` / `RTSP_PROXY_PORT` | `0.0.0.0` / `8555` | Edge RTSP proxy. |
 | `RTSP_PROXY_ALLOWED_CLIENTS` | any (warns) | Restrict to the central MediaMTX VPN address. |
 | `DEVICE_ALLOWED_CIDRS` / `DEVICE_DENIED_CIDRS` | as server | Device network policy at the site. |

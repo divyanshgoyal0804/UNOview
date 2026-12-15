@@ -44,6 +44,7 @@ const paths: Record<string, ReactNode> = {
       <circle cx="9" cy="17" r="2" />
     </>
   ),
+  logs: <path d="M4 6h16v12H4zM8 10l2.5 2L8 14M13 14h3" />,
   logout: <path d="M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M10 8l-4 4 4 4M6 12h10" />,
   expand: <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />,
   collapse: <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />,

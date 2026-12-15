@@ -35,6 +35,8 @@ export interface EdgeEventSink {
   /** Attendance observations; resolves with the event ids the agent may forget. */
   onWorkforceEvents?(siteId: string, events: unknown[]): Promise<string[]>;
   onWorkforceHealth?(siteId: string, health: unknown): void;
+  /** Log lines shipped from the edge machine. */
+  onLogs?(siteId: string, lines: unknown): void;
 }
 
 interface Pending {
@@ -166,6 +168,10 @@ export class EdgeConnection {
     }
     if (msg.type === 'workforceHealth') {
       if (this.hello) this.sink()?.onWorkforceHealth?.(this.siteId, msg.health);
+      return;
+    }
+    if (msg.type === 'log') {
+      if (this.hello) this.sink()?.onLogs?.(this.siteId, msg.lines);
       return;
     }
     // Edge agents may not send requests to the central service.

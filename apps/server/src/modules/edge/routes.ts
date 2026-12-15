@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { AppContext } from '../../context.js';
-import { adminOnly, parse, requireUser } from '../../http.js';
+import { adminOnly, parse, requireUser, SESSION_COOKIE } from '../../http.js';
 import { badRequest } from '../../lib/errors.js';
 import { audit } from '../auth/auth-service.js';
 
@@ -54,5 +54,100 @@ export async function edgeRoutes(app: FastifyInstance, ctx: AppContext): Promise
     await ctx.edge.revoke(id);
     await audit(ctx.db, { userId: requireUser(req).id, action: 'edge.revoke', target: id, ip: req.ip });
     return { ok: true };
+  });
+
+  // ---------------- edge machine logs (admin only: they describe the customer's network) ----------------
+
+  const siteParam = z.object({ id: z.guid() });
+  const logFilters = z.object({
+    level: z.enum(['debug', 'info', 'warn', 'error']).optional(),
+    source: z.string().max(64).optional(),
+    q: z.string().trim().max(200).optional(),
+  });
+
+  /** History, newest page by default; `before` scrolls back, `after` catches up from a known line. */
+  app.get('/api/sites/:id/logs', { preHandler: adminOnly }, async (req) => {
+    const { id } = parse(siteParam, req.params);
+    await ctx.edge.siteMode(id);
+    const q = parse(
+      logFilters.extend({
+        limit: z.coerce.number().int().min(1).max(1000).default(300),
+        before: z.coerce.number().int().min(1).optional(),
+        after: z.coerce.number().int().min(0).optional(),
+      }),
+      req.query,
+    );
+    const { limit, before, after, level, source, q: text } = q;
+    const lines = await ctx.edgeLogs.list(id, { limit, ...(before !== undefined && { before }), ...(after !== undefined && { after }), ...(level && { level }), ...(source && { source }), ...(text && { q: text }) });
+    return { lines, sources: await ctx.edgeLogs.sources(id), online: ctx.edge.isOnline(id) };
+  });
+
+  /**
+   * Live tail (server-sent events). `after` = last line id the page already has; missed lines are replayed first, then
+   * new ones stream as `log` events. Ends on logout / expired session.
+   */
+  app.get('/api/sites/:id/logs/stream', { preHandler: adminOnly }, async (req, reply) => {
+    const { id } = parse(siteParam, req.params);
+    await ctx.edge.siteMode(id);
+    const { after, level, source, q: text } = parse(logFilters.extend({ after: z.coerce.number().int().min(0).default(0) }), req.query);
+    const token = req.cookies[SESSION_COOKIE] ?? '';
+    const RANK = { debug: 0, info: 1, warn: 2, error: 3 } as const;
+    const wants = (l: { level: keyof typeof RANK; source: string; msg: string }) =>
+      (!level || RANK[l.level] >= RANK[level]) && (!source || l.source === source) && (!text || l.msg.toLowerCase().includes(text.toLowerCase()));
+
+    reply.hijack();
+    const raw = reply.raw;
+    raw.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    raw.write('retry: 3000\n: connected\n\n');
+
+    let closed = false;
+    let lastId = after;
+    let ready = false;
+    const buffered: ReturnType<typeof Object>[] = [];
+    const write = (lines: { id: number; level: keyof typeof RANK; source: string; msg: string }[]) => {
+      const fresh = lines.filter((l) => l.id > lastId);
+      if (!fresh.length || closed) return;
+      lastId = fresh[fresh.length - 1]!.id;
+      const shown = fresh.filter(wants);
+      if (shown.length) raw.write(`event: log\ndata: ${JSON.stringify({ lines: shown, online: ctx.edge.isOnline(id) })}\n\n`);
+    };
+    const onLines = (siteId: string, lines: Parameters<typeof write>[0]) => {
+      if (siteId !== id) return;
+      if (ready) write(lines);
+      else buffered.push(lines);
+    };
+    const close = () => {
+      if (closed) return;
+      closed = true;
+      clearInterval(heartbeat);
+      ctx.edgeLogs.off('lines', onLines);
+      unregister();
+      raw.end();
+    };
+    const heartbeat = setInterval(() => {
+      void ctx.auth.sessionValid(token).then((ok) => (ok ? !closed && raw.write(`: hb ${ctx.edge.isOnline(id) ? 'online' : 'offline'}\n\n`) : close()), () => undefined);
+    }, ctx.config.ALERT_STREAM_HEARTBEAT_MS);
+    const unregister = ctx.alerts.registerStream(token, close);
+    ctx.edgeLogs.on('lines', onLines);
+    req.raw.on('close', close);
+
+    // Subscribe first, then replay what the page missed, then flush anything that arrived meanwhile (deduplicated by id).
+    try {
+      if (after > 0) {
+        const missed = await ctx.edgeLogs.list(id, { after, limit: 1000, ...(level && { level }), ...(source && { source }), ...(text && { q: text }) });
+        write(missed);
+        if (missed.length) lastId = Math.max(lastId, missed[missed.length - 1]!.id);
+      }
+    } catch {
+      /* the live part still works */
+    }
+    ready = true;
+    for (const b of buffered.splice(0)) write(b as Parameters<typeof write>[0]);
   });
 }

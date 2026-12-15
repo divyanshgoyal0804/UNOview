@@ -9,6 +9,7 @@ import { CameraDetailPage } from './pages/CameraDetail';
 import { DeviceDetailPage, DevicesPage } from './pages/Devices';
 import { DiscoveryPage } from './pages/Discovery';
 import { LivePage } from './pages/Live';
+import { LogsPage } from './pages/Logs';
 import { LoginPage } from './pages/Login';
 import { NotificationsPage } from './pages/Notifications';
 import { OverviewPage } from './pages/Overview';
@@ -44,6 +45,8 @@ function Routed() {
             <Route path="rules" element={<RulesPage />} />
             <Route path="rules/:siteId/:ruleId" element={<RuleEditorPage />} />
             <Route path="settings" element={<SettingsPage />} />
+            <Route path="logs" element={<LogsPage />} />
+            <Route path="logs/:siteId" element={<LogsPage />} />
           </>
         )}
         <Route path="*" element={<Navigate to="/" replace />} />

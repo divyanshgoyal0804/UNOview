@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react';
+import { Link } from 'react-router';
 import { api, type Role } from '../lib/api';
 import { useAuth } from '../lib/auth';
-import { Button, Dot, ErrorNote, Field, formatTime, Input, Notice, PageHeader, Panel, Select, toolbarSelectCls, useData } from '../components/ui';
+import { Button, Dot, ErrorNote, Field, formatTime, Input, linkCls, Notice, PageHeader, Panel, Select, toolbarSelectCls, useData } from '../components/ui';
 
 const ROLE_HELP: Record<Role, string> = {
   admin: 'Everything, including devices, users and settings',
@@ -244,6 +245,7 @@ function SitesPanel() {
               </span>
             )}
             <span className="w-20 text-right text-muted tabular">{s.deviceCount} devices</span>
+            {s.mode === 'edge' && <Link to={`/logs/${s.id}`} className={linkCls}>Logs</Link>}
             {s.mode === 'edge' && <Button variant="ghost" onClick={() => void rotate(s.id, s.name)}>New token</Button>}
           </li>
         ))}

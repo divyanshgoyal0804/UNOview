@@ -63,6 +63,18 @@ Edge environment variables:
 
 **Firewall:** allow `mediamtx` through the OS firewall when prompted (Windows Defender prompts on first start). UDP and TCP 8189 must be reachable from viewers' browsers (or use TURN).
 
+> Running the edge box unattended on Linux (starts after a power cut, restarts on crashes, updates itself from git)? See [EDGE_LINUX.md](EDGE_LINUX.md).
+
+## Reading the edge machine's logs from the web interface
+
+An edge box usually has no screen or keyboard you can reach, so its logs come to you: **Edge logs** in the left menu (admins only), or **Settings → Sites → Logs**.
+
+- It shows the agent's own log, plus MediaMTX and any systemd services you name. Live tail, filter by level and source, search, pause, load older lines, download as text.
+- `setup-unix.sh` writes MediaMTX output to `.edge/mediamtx.log` and the agent follows that file. On a systemd install, set `EDGE_LOG_JOURNAL_UNITS=mediamtx,unoview-edge` instead (the agent's user needs permission to read the journal, e.g. the `systemd-journal` group).
+- Passwords, bearer tokens and `scheme://user:pass@` credentials are removed on the edge **before** a line is sent. Redaction is pattern-based: do not rely on it for secrets you print yourself.
+- Limits: the edge keeps up to 3000 unsent lines while central is unreachable (oldest dropped first, and a "N lines were dropped" line says so) and sends at most about 400 lines per second; central stores 72 hours by default (`EDGE_LOG_RETENTION_HOURS`). Lines are delivered best-effort, so a crash can lose the last second; the agent logs uncaught errors and flushes before exiting.
+- There is deliberately **no remote shell**. A browser terminal on the box would give anyone who steals an admin session full control of the machine and the customer's network. For actions such as restart, add specific allow-listed commands rather than a shell.
+
 ## 5. Moving an NVR to the remote site
 
 Devices belong to a site. To move an NVR to the remote site, remove it and add it again with the remote site selected (there is no site-change endpoint), so probes, live and playback run through that site's edge agent and MediaMTX. Playback on remote sites is also WebRTC only.

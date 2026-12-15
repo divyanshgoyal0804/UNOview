@@ -4,6 +4,7 @@ import { DEFAULT_ALLOWED_CIDRS, DEFAULT_DENIED_CIDRS, DeviceRuntime, LocalMediaG
 import { z } from 'zod';
 import { EdgeAgent } from './agent.js';
 import { createEdgeAnalytics } from './analytics/index.js';
+import { followJournal, LogShipper, tailFiles } from './logship.js';
 import { createEdgeWorkforce } from './workforce/index.js';
 import { faceModelProblem, loadFaceEngine } from './workforce/models.js';
 
@@ -37,12 +38,35 @@ const env = z
     WORKFORCE_FACE_MODEL_DIR: z.string().default('models'),
     WORKFORCE_FACE_THREADS: z.coerce.number().int().min(1).max(32).optional(),
     /** Where attendance events wait while central is unreachable. */
+    /** Ship this machine's logs to the central web interface. `false` keeps them local. */
+    EDGE_LOG_SHIPPING: z.string().optional(),
+    /** systemd units whose journal is shipped too (Linux), e.g. `mediamtx,unoview-edge`. */
+    EDGE_LOG_JOURNAL_UNITS: csv([]),
+    /** Extra plain log files to follow (new lines only), e.g. a MediaMTX log file on non-systemd hosts. */
+    EDGE_LOG_FILES: csv([]),
     WORKFORCE_OUTBOX_FILE: z.string().default(path.join('.edge', 'workforce-outbox.jsonl')),
   })
   .parse(process.env);
 
-const log = (level: string, msg: string, data?: Record<string, unknown>) =>
+// Logs go to stdout and, unless disabled, to central's web interface (set once the agent exists; early lines queue).
+let agent: EdgeAgent | undefined;
+const shipping = !['0', 'false', 'no', 'off'].includes((env.EDGE_LOG_SHIPPING ?? '').toLowerCase());
+const shipper = new LogShipper({ send: (lines) => agent?.send({ type: 'log', lines }) ?? false });
+const log = (level: string, msg: string, data?: Record<string, unknown>) => {
   console.log(JSON.stringify({ t: new Date().toISOString(), level, msg, ...data }));
+  if (shipping) shipper.pushAgent(level, msg, data);
+};
+if (shipping) {
+  shipper.start();
+  followJournal(env.EDGE_LOG_JOURNAL_UNITS, shipper, log);
+  if (env.EDGE_LOG_FILES.length) tailFiles(env.EDGE_LOG_FILES, shipper);
+}
+process.on('uncaughtException', (err) => {
+  log('error', 'uncaught exception', { error: err.stack ?? String(err) });
+  shipper.flush();
+  setTimeout(() => process.exit(1), 500).unref();
+});
+process.on('unhandledRejection', (reason) => log('error', 'unhandled rejection', { error: reason instanceof Error ? (reason.stack ?? reason.message) : String(reason) }));
 
 if (!env.RTSP_PROXY_ALLOWED_CLIENTS.length) log('warn', 'RTSP_PROXY_ALLOWED_CLIENTS is empty: any host that can reach the proxy port can use session URLs');
 
@@ -58,7 +82,6 @@ const proxy = new RtspReplayProxy({
 proxy.on('sessionError', (sessionId: string, err: Error) => log('warn', 'rtsp proxy session error', { sessionId, error: err.message }));
 await proxy.start();
 // Device events go to central through the agent (created below; events before connect are dropped).
-let agent: EdgeAgent | undefined;
 const runtime = new DeviceRuntime({
   policy,
   proxy,
@@ -116,6 +139,7 @@ log('info', 'edge agent started', { proxyPort: proxy.listeningPort, central: new
 for (const sig of ['SIGINT', 'SIGTERM'] as const) {
   process.on(sig, async () => {
     agent?.stop();
+    shipper.stop();
     await workforce.close();
     await analytics.close();
     await runtime.close();

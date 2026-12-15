@@ -25,6 +25,7 @@ const ADMIN: NavItem[] = [
   { to: '/devices', label: 'Devices', icon: 'devices' },
   { to: '/discovery', label: 'Discovery', icon: 'discovery' },
   { to: '/rules', label: 'Alert rules', icon: 'rules' },
+  { to: '/logs', label: 'Edge logs', icon: 'logs' },
   { to: '/settings', label: 'Settings', icon: 'settings' },
 ];
 const WORKFORCE: NavItem = { to: '/workforce', label: 'Workforce Intelligence', icon: 'workforce' };

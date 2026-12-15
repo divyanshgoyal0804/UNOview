@@ -5,7 +5,10 @@
 #
 # Downloads a pinned MediaMTX release, writes .env.edge (mode 600, random internal MediaMTX
 # password), then starts MediaMTX and the edge agent. Run from a checked-out repository
-# with Node.js >= 20.6 installed. Secrets are read from the environment/prompt, never stored in this script.
+# with Node.js >= 22 installed. Secrets are read from the environment/prompt, never stored in this script.
+#
+# EDGE_PREPARE_ONLY=1 does everything except start the processes (used by install-linux-service.sh and the
+# auto-updater; a systemd service runs MediaMTX and the agent instead).
 set -euo pipefail
 
 MEDIAMTX_VERSION="1.21.4"   # keep in sync with docker-compose.yml
@@ -31,10 +34,15 @@ esac
 
 : "${CENTRAL_URL:=}"
 : "${EDGE_TOKEN:=}"
+# A finished setup keeps its answers in .env.edge; do not ask again on re-runs.
+if { [ -z "$CENTRAL_URL" ] || [ -z "$EDGE_TOKEN" ]; } && [ -f "$ENV_FILE" ]; then
+  set -a; . "$ENV_FILE"; set +a
+fi
 [ -n "$CENTRAL_URL" ] || read -r -p "Central URL (wss://.../api/edge/connect): " CENTRAL_URL
 [ -n "$EDGE_TOKEN" ] || { read -r -s -p "Edge token (<agentId>.<secret>): " EDGE_TOKEN; echo; }
 
-command -v node >/dev/null || { echo "Node.js >= 20.6 is required" >&2; exit 1; }
+command -v node >/dev/null || { echo "Node.js >= 22 is required" >&2; exit 1; }
+[ "$(node -p 'process.versions.node.split(".")[0]')" -ge 22 ] || { echo "Node.js >= 22 is required (found $(node -v))" >&2; exit 1; }
 
 mkdir -p "$DIR"
 BIN="$DIR/mediamtx"
@@ -120,10 +128,21 @@ if [ ! -f "$ROOT/apps/edge-agent/dist/main.js" ]; then
   (cd "$ROOT" && npm ci && npm run build -w @unoview/device-sdk && npm run build -w @unoview/edge-agent)
 fi
 
+if [ "${EDGE_PREPARE_ONLY:-}" = 1 ]; then
+  echo "Prepared (MediaMTX, models, build). Not starting anything because EDGE_PREPARE_ONLY=1."
+  exit 0
+fi
+
 set -a; . "$ENV_FILE"; set +a
 export MTX_AUTHINTERNALUSERS_0_USER="$EDGE_MEDIAMTX_USER" MTX_AUTHINTERNALUSERS_0_PASS="$EDGE_MEDIAMTX_PASS"
 
-"$BIN" "$ROOT/infra/mediamtx/edge.yml" &
+# MediaMTX output goes to the terminal AND a file the agent follows, so it shows up in the web interface (Edge logs).
+# The file starts empty on every run, so it cannot grow without bound across restarts.
+mkdir -p "$ROOT/.edge"
+MTX_LOG="$ROOT/.edge/mediamtx.log"
+: > "$MTX_LOG"
+export EDGE_LOG_FILES="${EDGE_LOG_FILES:-$MTX_LOG}"
+"$BIN" "$ROOT/infra/mediamtx/edge.yml" > >(tee -a "$MTX_LOG") 2>&1 &
 MTX_PID=$!
 trap 'kill $MTX_PID 2>/dev/null || true' EXIT INT TERM
 echo "MediaMTX started (pid $MTX_PID). Allow UDP/TCP 8189 if the OS asks. Starting the edge agent..."

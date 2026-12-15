@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for a new UNOview edge version
+
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=@INTERVAL@
+RandomizedDelaySec=30
+
+[Install]
+WantedBy=timers.target

@@ -50,6 +50,16 @@ export type WorkforceRpcMethod = (typeof WORKFORCE_RPC_METHODS)[number];
 
 export type RpcMethod = DeviceRpcMethod | MediaRpcMethod | AnalyticsRpcMethod | WorkforceRpcMethod;
 
+/** One line of edge-machine log output, shipped to central so operators do not need shell access to the box. */
+export interface EdgeLogLine {
+  /** ISO time the line was produced on the edge. */
+  t: string;
+  level: 'debug' | 'info' | 'warn' | 'error';
+  /** `agent`, `journal:<unit>` or `file:<name>`. */
+  source: string;
+  msg: string;
+}
+
 export type EdgeMessage =
   | { type: 'hello'; protocol: number; agentVersion: string; hostname: string; mediaHost: string }
   /** edge → central: an event from a watched device (or on-edge analytics). Fire-and-forget; central validates and deduplicates. */
@@ -61,6 +71,8 @@ export type EdgeMessage =
   /** central → edge: these event ids are stored (or permanently refused) and may leave the outbox. */
   | { type: 'workforceAck'; ids: string[] }
   | { type: 'workforceHealth'; health: WorkforceHealth }
+  /** edge → central: log lines (best effort; secrets are redacted on the edge before sending). */
+  | { type: 'log'; lines: EdgeLogLine[] }
   | { type: 'req'; id: string; method: RpcMethod; params: unknown[] }
   | { type: 'res'; id: string; ok: true; result: unknown }
   | { type: 'res'; id: string; ok: false; error: { code: string; message: string } };

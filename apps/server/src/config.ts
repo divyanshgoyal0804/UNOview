@@ -48,6 +48,7 @@ const schema = z.object({
   /** Alerts older than this are deleted (their snapshots with them). */
   ALERT_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(30),
   /** Heartbeat comment interval on GET /api/alerts/stream. */
+  EDGE_LOG_RETENTION_HOURS: z.coerce.number().int().min(1).max(24 * 90).default(72),
   ALERT_STREAM_HEARTBEAT_MS: z.coerce.number().int().min(50).max(120_000).default(25_000),
   /** IANA time zone for rule schedules that do not name one. */
   SITE_TIMEZONE: z

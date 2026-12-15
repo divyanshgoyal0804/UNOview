@@ -27,6 +27,7 @@ import { HealthMonitor } from './modules/devices/health-monitor.js';
 import { deviceRoutes } from './modules/devices/routes.js';
 import { discoveryRoutes } from './modules/discovery/routes.js';
 import { EdgeHub } from './modules/edge/edge-hub.js';
+import { EdgeLogService } from './modules/edge/log-service.js';
 import { AnalyticsConfigService } from './modules/analytics/analytics-config.js';
 import { edgeRoutes } from './modules/edge/routes.js';
 import { createMediaResolver } from './modules/media/media-resolver.js';
@@ -118,6 +119,7 @@ export async function buildApp(config: AppConfig, opts: BuildOptions = {}): Prom
   });
 
   const edge = new EdgeHub(db, app.log);
+  const edgeLogs = new EdgeLogService(db, opts.now ? () => opts.now!().getTime() : undefined);
   const localGateway = opts.localGateway ?? runtime;
   const gateways: GatewayResolver = {
     async forSite(siteId) {
@@ -194,6 +196,7 @@ export async function buildApp(config: AppConfig, opts: BuildOptions = {}): Prom
       void analytics.push(siteId);
       void workforce.config.push(siteId);
     },
+    onLogs: (siteId, lines) => void edgeLogs.ingest(siteId, lines).catch((err) => app.log.warn({ err: (err as Error).message }, 'edge logs not stored')),
     onWorkforceEvents: (siteId, batch) => workforce.ingest.ingest(siteId, batch),
     onWorkforceHealth: (siteId, health) => void workforce.ingest.health(siteId, health).catch((err) => app.log.warn({ err: (err as Error).message }, 'workforce health not stored')),
   });
@@ -213,6 +216,7 @@ export async function buildApp(config: AppConfig, opts: BuildOptions = {}): Prom
     streams,
     playback,
     edge,
+    edgeLogs,
     rules,
     alerts,
     events,
@@ -320,6 +324,11 @@ export async function buildApp(config: AppConfig, opts: BuildOptions = {}): Prom
   retentionTimer.unref();
   const retentionFirst = setTimeout(purgeAlerts, 60_000);
   retentionFirst.unref();
+  const pruneLogs = () => void edgeLogs.prune(config.EDGE_LOG_RETENTION_HOURS).catch((err) => app.log.warn({ err: (err as Error).message }, 'edge log retention failed'));
+  const logTimer = setInterval(pruneLogs, 3600_000);
+  logTimer.unref();
+  const logFirst = setTimeout(pruneLogs, 90_000);
+  logFirst.unref();
   if (!opts.disableEventWatch) void events.start().catch((err) => app.log.warn({ err: (err as Error).message }, 'starting event watches failed'));
 
   return {
@@ -331,6 +340,8 @@ export async function buildApp(config: AppConfig, opts: BuildOptions = {}): Prom
       clearInterval(purge);
       clearInterval(retentionTimer);
       clearTimeout(retentionFirst);
+      clearInterval(logTimer);
+      clearTimeout(logFirst);
       push.stop();
       alerts.closeAllStreams();
       analytics.stop();

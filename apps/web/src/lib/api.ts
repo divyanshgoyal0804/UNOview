@@ -178,6 +178,20 @@ export interface Site {
   agent: { id: string; name: string; revoked: boolean; online: boolean; lastSeenAt: string | null; version: string | null; hostname: string | null; mediaHost: string | null } | null;
 }
 
+export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
+export interface EdgeLog {
+  id: number;
+  t: string;
+  level: LogLevel;
+  source: string;
+  msg: string;
+}
+export interface LogFilters {
+  level?: LogLevel;
+  source?: string;
+  q?: string;
+}
+
 export type Severity = 'info' | 'warning' | 'critical';
 export type AlertStatus = 'new' | 'acknowledged' | 'resolved';
 
@@ -393,6 +407,11 @@ export const api = {
   sites: () => request<{ sites: Site[] }>('GET', '/api/sites'),
   createSite: (name: string, mode: 'local' | 'edge') => request<{ site: { id: string } }>('POST', '/api/sites', { name, mode }),
   provisionAgent: (siteId: string) => request<{ agentId: string; token: string }>('POST', `/api/sites/${siteId}/edge-agent`, {}),
+  siteLogs: (siteId: string, f: LogFilters & { limit?: number; before?: number }) => {
+    const p = new URLSearchParams();
+    for (const [k, v] of Object.entries(f)) if (v !== undefined && v !== '') p.set(k, String(v));
+    return request<{ lines: EdgeLog[]; sources: string[]; online: boolean }>('GET', `/api/sites/${siteId}/logs?${p}`);
+  },
   revokeAgent: (siteId: string) => request<{ ok: true }>('DELETE', `/api/sites/${siteId}/edge-agent`),
 
   cameraSnapshotUrl: (id: string, nonce?: number) => `/api/cameras/${id}/snapshot${nonce ? `?t=${nonce}` : ''}`,
