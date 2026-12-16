@@ -35,6 +35,8 @@ export interface EdgeEventSink {
   /** Attendance observations; resolves with the event ids the agent may forget. */
   onWorkforceEvents?(siteId: string, events: unknown[]): Promise<string[]>;
   onWorkforceHealth?(siteId: string, health: unknown): void;
+  /** Opt-in face crops of an unidentified person. */
+  onWorkforceFaces?(siteId: string, shots: unknown): void;
   /** Log lines shipped from the edge machine. */
   onLogs?(siteId: string, lines: unknown): void;
 }
@@ -168,6 +170,10 @@ export class EdgeConnection {
     }
     if (msg.type === 'workforceHealth') {
       if (this.hello) this.sink()?.onWorkforceHealth?.(this.siteId, msg.health);
+      return;
+    }
+    if (msg.type === 'workforceFaces') {
+      if (this.hello) this.sink()?.onWorkforceFaces?.(this.siteId, msg);
       return;
     }
     if (msg.type === 'log') {

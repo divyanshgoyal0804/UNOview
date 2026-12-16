@@ -3,7 +3,7 @@ import { useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router';
 import { Button, Dot, Empty, ErrorNote, Field, Input, linkCls, Notice, Panel, Select, toolbarSelectCls, useData } from '../../components/ui';
 import { Badge, Dialog, Resource, Table, useAction } from '../../components/wfui';
-import { clock, duration, fileToBase64, todayIn, toJpegBase64, useWf, WEEKDAYS, words, type AttendanceHistory, type Biometric, type Employee } from '../../lib/wf';
+import { clock, duration, fileToBase64, todayIn, toJpegBase64, useWf, WEEKDAYS, words, type AttendanceHistory, type Biometric, type Employee, type WfFaceSample } from '../../lib/wf';
 import { CorrectionForm } from './Attendance';
 import { EmployeePicker } from './pickers';
 
@@ -297,6 +297,7 @@ export function EmployeeDetailPage() {
           </div>
 
           {biometric && can('biometrics.manage') && <BiometricPanel employee={e} biometric={biometric} faceEnabled={faceEnabled} onChange={data.refresh} />}
+          {faceEnabled && can('events.review') && <FaceSamplesPanel employeeId={e.id} />}
 
           <section>
             <h2 className="mb-2 text-base font-semibold">Attendance history</h2>
@@ -319,6 +320,46 @@ export function EmployeeDetailPage() {
   );
 }
 
+/** Face pictures from the cameras that this employee is recognised by (confirmed) or that wait for a check (pending). */
+function FaceSamplesPanel({ employeeId }: { employeeId: string }) {
+  const { api } = useWf();
+  const data = useData(() => api.get<{ samples: WfFaceSample[] }>(`/employees/${employeeId}/face-samples`), [employeeId]);
+  const action = useAction();
+  const set = (id: string, what: 'confirm' | 'reject') => void action.run(async () => (await api.post(`/faces/samples/${id}/${what}`), data.refresh()));
+  const shown = data.data?.samples.filter((s) => s.status !== 'rejected') ?? [];
+  return (
+    <Panel title="Camera face pictures">
+      <p className="mb-3 max-w-3xl text-sm text-muted">
+        Pictures from the cameras that this person is recognised by. Confident matches are added automatically; others wait for you to confirm. Remove any picture
+        that shows someone else.
+      </p>
+      <ErrorNote error={action.error} className="mb-2" />
+      <Resource state={data}>
+        {() =>
+          !shown.length ? (
+            <p className="text-sm text-muted">None yet. They are collected when this person walks past an attendance camera, or when you name a group in Faces.</p>
+          ) : (
+            <ul className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-6">
+              {shown.map((s) => (
+                <li key={s.id} className="overflow-hidden rounded-md border border-line bg-panel text-[11px]">
+                  <img src={api.url(`/faces/samples/${s.id}/image`)} alt={`Camera picture, ${new Date(s.capturedAt).toLocaleString()}`} loading="lazy" className="aspect-square w-full object-cover" />
+                  <div className="space-y-1 p-1">
+                    <span className={s.status === 'pending' ? 'text-accent' : 'text-muted'}>{s.status === 'pending' ? 'Needs a check' : 'Confirmed'}</span>
+                    <div className="flex flex-wrap gap-1">
+                      {s.status === 'pending' && <Button variant="ghost" busy={action.busy} onClick={() => set(s.id, 'confirm')}>Confirm</Button>}
+                      <Button variant="ghost" busy={action.busy} onClick={() => set(s.id, 'reject')} aria-label="Remove: not this person">Remove</Button>
+                    </div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )
+        }
+      </Resource>
+    </Panel>
+  );
+}
+
 function BiometricPanel({ employee, biometric: b, faceEnabled, onChange }: { employee: Employee; biometric: Biometric; faceEnabled: boolean; onChange: () => void }) {
   const { api } = useWf();
   const [reference, setReference] = useState('');
@@ -334,9 +375,13 @@ function BiometricPanel({ employee, biometric: b, faceEnabled, onChange }: { emp
       ) : (
         <div className="space-y-4">
           <p className="flex flex-wrap items-center gap-2 text-sm">
-            <Dot tone={b.enrolled ? 'live' : 'idle'} />
+            <Dot tone={b.enrolled || b.cameraSamples ? 'live' : 'idle'} />
             Consent: {b.consent === 'granted' ? `given (notice ${b.consentVersion})` : b.consent === 'withdrawn' ? 'withdrawn' : 'not given'}
-            <span className="text-muted">· {b.enrolled ? `Enrolled from ${b.samples} photo(s)` : 'Not enrolled; attendance is manual'}</span>
+            <span className="text-muted">
+              ·{' '}
+              {[b.enrolled && `Enrolled from ${b.samples} photo(s)`, b.cameraSamples > 0 && `recognised from ${b.cameraSamples} camera picture(s)`].filter(Boolean).join(', ') ||
+                'Not enrolled; attendance is manual'}
+            </span>
           </p>
           {b.consent !== 'granted' ? (
             <div className="space-y-2">

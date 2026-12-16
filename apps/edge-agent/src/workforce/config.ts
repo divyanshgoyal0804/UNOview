@@ -34,8 +34,10 @@ const schema = z.object({
       minFacePx: z.number().min(16).max(1000),
       minSharpness: z.number().min(0),
       templates: z.array(z.object({ employeeId: z.string().min(1).max(64), vector: z.string().min(16).max(4096) })).max(6000),
+      samples: z.array(z.object({ employeeId: z.string().min(1).max(64), vector: z.string().min(16).max(4096) })).max(20000).optional(),
     })
     .nullable(),
+  capture: z.object({ maxShots: z.number().int().min(1).max(10), matchedShots: z.number().int().min(0).max(5).optional() }).nullable().optional(),
 });
 
 /** Validate the untrusted config from central. Errors name fields only, never values. */

@@ -67,12 +67,13 @@ function StructureSettings() {
 
       <Panel title="Sites">
         {!me.platformAdmin && <p className="mb-3 text-sm text-muted">The platform administrator assigns sites to your organisation.</p>}
+        {me.platformAdmin && !structure.branches.length && <Notice className="mb-3">A site is attached to a branch of your organisation. Add a branch in the panel above first, then choose it here.</Notice>}
         <ul className="divide-y divide-line text-sm">
           {allSites.map((s) => (
             <li key={s.id} className="flex flex-wrap items-center justify-between gap-3 py-2">
               <span>{s.name} <span className="text-muted">{s.mode === 'edge' ? 'edge site' : 'central site: camera attendance needs an edge site'}</span></span>
               {me.platformAdmin ? (
-                <Select aria-label={`Branch for ${s.name}`} className="!w-56" value={s.branchId ?? ''} onChange={(e) => run(() => api.put(`/sites/${s.id}`, { branchId: e.target.value || null }))}>
+                <Select aria-label={`Branch for ${s.name}`} className="!w-56" disabled={!structure.branches.length} value={s.branchId ?? ''} onChange={(e) => run(() => api.put(`/sites/${s.id}`, { branchId: e.target.value || null }))}>
                   <option value="">Not part of this organisation</option>
                   {structure.branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
                 </Select>
@@ -433,6 +434,8 @@ function Privacy() {
         e.preventDefault();
         save({
           faceRecognition: s.faceRecognition,
+          captureUnknownFaces: s.captureUnknownFaces,
+          unknownFaceShots: s.unknownFaceShots,
           ...(textChanged && { consentText: s.consentText }),
           consentVersion: s.consentVersion,
           retention: s.retention,
@@ -467,6 +470,19 @@ function Privacy() {
             <Field label="Min sharpness"><Input type="number" min={0} max={2000} value={s.minSharpness} onChange={(e) => set({ minSharpness: Number(e.target.value) })} /></Field>
           </div>
         </details>
+      </Panel>
+      <Panel title="Learn faces from cameras">
+        <p className="mb-3 max-w-3xl text-sm text-muted">
+          The edge keeps the clearest face pictures, with their face fingerprints, of everyone who crosses an attendance camera: up to the number below for people it does not recognise, and 2 per crossing for employees it does. Unrecognised faces are grouped by person in the Faces tab, where a reviewer names each group; named and confirmed pictures become what that employee is recognised by, so recognition improves as more are confirmed. Pictures are encrypted and every view is logged. Groups nobody names are deleted after the period below. People who are not enrolled will be photographed: put up a notice at the entrance saying so.
+        </p>
+        <label className="flex items-center gap-2 text-sm">
+          <Switch label="Learn faces from cameras" checked={s.faceRecognition && s.captureUnknownFaces} disabled={!s.faceRecognition} onChange={(captureUnknownFaces) => set({ captureUnknownFaces })} />
+          {!s.faceRecognition ? 'Needs facial recognition to be on' : s.captureUnknownFaces ? 'On' : 'Off'}
+        </label>
+        <div className="mt-3 grid gap-3 sm:grid-cols-5">
+          <Field label="Pictures per unrecognised person" hint="5 to 10; fewer if the face was not clearly visible."><Input type="number" min={5} max={10} value={s.unknownFaceShots} onChange={(e) => set({ unknownFaceShots: Number(e.target.value) })} /></Field>
+          <Field label="Keep unnamed groups for (days)" hint="1 to 90."><Input type="number" min={1} max={90} value={s.retention.facesDays} onChange={(e) => set({ retention: { ...s.retention, facesDays: Number(e.target.value) } })} /></Field>
+        </div>
       </Panel>
       <Panel title="Retention (days)">
         <div className="grid gap-3 sm:grid-cols-5">

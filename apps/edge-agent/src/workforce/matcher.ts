@@ -16,17 +16,25 @@ export class TemplateIndex {
     return this.entries.length;
   }
 
-  /** Best and runner-up cosine similarity (all vectors are unit length). */
+  /**
+   * Best employee and the runner-up cosine similarity (all vectors are unit length). An employee may have many
+   * samples: each employee counts with their closest sample, so the runner-up is always somebody else.
+   */
   search(v: Float32Array): { employeeId: string; score: number; second: number } | null {
-    let best: { employeeId: string; score: number } | null = null;
-    let second = -1;
+    const perEmployee = new Map<string, number>();
     for (const e of this.entries) {
       if (e.vector.length !== v.length) continue;
       let s = 0;
       for (let i = 0; i < v.length; i++) s += v[i]! * e.vector[i]!;
+      const prev = perEmployee.get(e.employeeId);
+      if (prev === undefined || s > prev) perEmployee.set(e.employeeId, s);
+    }
+    let best: { employeeId: string; score: number } | null = null;
+    let second = -1;
+    for (const [employeeId, s] of perEmployee) {
       if (!best || s > best.score) {
         if (best) second = best.score;
-        best = { employeeId: e.employeeId, score: s };
+        best = { employeeId, score: s };
       } else if (s > second) second = s;
     }
     return best && { ...best, second };

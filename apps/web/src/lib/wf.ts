@@ -25,6 +25,8 @@ export interface WfMe {
 
 export interface WfSettings {
   faceRecognition: boolean;
+  captureUnknownFaces: boolean;
+  unknownFaceShots: number;
   consentVersion: string;
   consentText: string;
   acceptThreshold: number;
@@ -43,7 +45,7 @@ export interface WfSettings {
   summaryTime: string | null;
   summaryEmails: string[];
   alerts: Record<string, boolean>;
-  retention: { eventsDays: number; unidentifiedDays: number; visitorDays: number; reportsDays: number; notificationsDays: number };
+  retention: { eventsDays: number; unidentifiedDays: number; facesDays: number; visitorDays: number; reportsDays: number; notificationsDays: number };
 }
 
 export interface Shift {
@@ -129,6 +131,7 @@ export interface Biometric {
   enrolled: boolean;
   enrolledAt: string | null;
   samples: number;
+  cameraSamples: number;
 }
 
 export interface AttendanceRow {
@@ -176,6 +179,8 @@ export interface EntryEvent {
   suppressed: boolean;
   cameraName: string | null;
   siteName: string;
+  /** Stored face crops of this unidentified person (opt-in capture). */
+  faces: number;
   employeeId: string | null;
   employeeName: string | null;
   visitId: string | null;
@@ -304,6 +309,34 @@ export interface WfNotification {
   read: boolean;
 }
 
+export interface WfFaceSuggestion {
+  employeeId: string;
+  name: string;
+  score: number | null;
+}
+export interface WfFaceGroup {
+  id: string;
+  size: number;
+  coverSampleId: string | null;
+  cameras: string[];
+  firstSeen: string;
+  lastSeen: string;
+  suggestion: WfFaceSuggestion | null;
+}
+export interface WfFaceGroupDetail {
+  id: string;
+  size: number;
+  suggestion: WfFaceSuggestion | null;
+  samples: { id: string; capturedAt: string; cameraName: string | null; quality: number }[];
+}
+export interface WfFaceSample {
+  id: string;
+  capturedAt: string;
+  cameraName: string | null;
+  status: 'pending' | 'confirmed' | 'rejected';
+  matchScore: number | null;
+}
+
 export type Query = Record<string, string | number | boolean | null | undefined>;
 export function qs(query: Query = {}): string {
   const p = new URLSearchParams();
@@ -351,6 +384,7 @@ export function tabsFor(org: Pick<WfOrg, 'permissions' | 'employeeId'>): WfTab[]
     { path: '', label: 'Overview', show: can('reports.read') },
     { path: 'employees', label: 'Employees', show: can('employees.read') },
     { path: 'attendance', label: 'Attendance', show: can('attendance.read') || can('events.review') || can('attendance.record') },
+    { path: 'faces', label: 'Faces', show: can('events.review') },
     { path: 'visitors', label: 'Visitors', show: can('visitors.read') },
     { path: 'occupancy', label: 'Live occupancy', show: can('occupancy.read') },
     { path: 'departments', label: 'Departments', show: can('employees.read') },

@@ -39,6 +39,8 @@ export interface EmulatorConfig {
   ptz: boolean;
   /** Presets the emulated PTZ unit starts with. */
   ptzPresets: { token: string; name: string }[];
+  /** Dahua NVR: model of the IP camera behind each channel (index = channel - 1), served as `RemoteDevice` config. Omitted = no RemoteDevice config. */
+  remoteModels?: string[];
   /** Expose recording/search/replay services. */
   profileG: boolean;
   /** Device clock minus real clock. */
@@ -589,6 +591,14 @@ function createVendorApi(
             if (!config.ptz) return text('Error\r\nBad Request!\r\n', 400);
             ptzCalls.push({ via: 'dahua', op: 'getPresets', params: Object.fromEntries(url.searchParams) });
             return text([...presets].map(([t, n], i) => `presets[${i}].Index=${t}\r\npresets[${i}].Name=${n}\r\n`).join(''));
+          }
+          case '/cgi-bin/configManager.cgi?getConfig': {
+            if (url.searchParams.get('name') !== 'RemoteDevice' || !config.remoteModels) return text('Error\r\nBad Request!\r\n', 400);
+            return text(
+              config.remoteModels
+                .map((m, i) => `table.RemoteDevice.uuid:System_CONFIG_NETCAMERA_INFO_${i}.DeviceType=${m}\r\ntable.RemoteDevice.uuid:System_CONFIG_NETCAMERA_INFO_${i}.Enable=true\r\n`)
+                .join(''),
+            );
           }
           case '/cgi-bin/configManager.cgi?setConfig': {
             for (const [k, v] of url.searchParams) {

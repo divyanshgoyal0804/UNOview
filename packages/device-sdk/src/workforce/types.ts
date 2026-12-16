@@ -54,7 +54,43 @@ export interface FaceMatchingConfig {
 export interface WorkforceConfig {
   cameras: WorkforceCameraConfig[];
   /** null = facial recognition is disabled: people are counted, nobody is identified. */
-  face: (FaceMatchingConfig & { model: string; templates: FaceTemplate[] }) | null;
+  face:
+    | (FaceMatchingConfig & {
+        model: string;
+        templates: FaceTemplate[];
+        /** Real camera samples confirmed by an admin; an employee appears many times. Older agents ignore it. */
+        samples?: FaceTemplate[];
+      })
+    | null;
+  /**
+   * Opt-in (organisation setting, only with `face`): keep up to `maxShots` face crops (with fingerprints) of a
+   * person who is NOT identified, and up to `matchedShots` of one who is, and send them with the crossing so
+   * central can group and learn faces. Absent/null = never capture images.
+   */
+  capture?: { maxShots: number; matchedShots?: number } | null;
+}
+
+/** edge → central: face crops of the person in crossing event `eventId`. */
+export interface WorkforceFaceShots {
+  eventId: string;
+  cameraId: string;
+  /** ISO time of the crossing. */
+  at: string;
+  /** Base64 JPEGs, best first. */
+  images: string[];
+  /** Raw fingerprint per image (base64 little-endian Float32, L2-normalised), same order as `images`. */
+  vectors?: string[];
+  /** Quality score per image (higher is better), same order as `images`. */
+  quality?: number[];
+  /** Five face landmarks per image (eyes, nose, mouth corners) in that image's pixels, same order as `images`. */
+  landmarks?: [number, number][][];
+  /** What the edge concluded about this person. */
+  identity?: IdentityStatus;
+  /** Best candidate (matched or uncertain). */
+  employeeId?: string;
+  score?: number;
+  /** Embedding model that produced `vectors`. */
+  model?: string;
 }
 
 export interface WorkforceStatus {
@@ -68,7 +104,7 @@ export interface WorkforceStatus {
 
 export type IdentityStatus = 'matched' | 'uncertain' | 'unknown' | 'no_face' | 'not_evaluated';
 
-/** One structured observation from the edge. Contains no images and no embeddings. */
+/** One structured observation from the edge. Contains no images and no embeddings (face crops travel separately, opt-in). */
 export interface WorkforceEvent {
   /** UUID chosen by the edge: the idempotency key. */
   eventId: string;

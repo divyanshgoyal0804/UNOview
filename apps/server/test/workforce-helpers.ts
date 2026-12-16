@@ -1,3 +1,4 @@
+import jpegJs from 'jpeg-js';
 import { randomUUID } from 'node:crypto';
 import { decodeMessage, EDGE_PROTOCOL_VERSION, encodeMessage, type EdgeMessage, type WorkforceConfig, type WorkforceEvent } from '@unoview/device-sdk';
 import WebSocket from 'ws';
@@ -50,6 +51,11 @@ export class FakeEdge {
     const before = this.acked.length;
     this.send(events);
     await waitFor(() => this.acked.length >= before + events.length);
+  }
+
+  /** Any message, as the edge would send it. */
+  raw(message: unknown): void {
+    this.ws.send(encodeMessage(message as EdgeMessage));
   }
 
   health(health: unknown): void {
@@ -174,3 +180,30 @@ export async function createWorld(env: Record<string, string> = {}): Promise<Wor
     },
   };
 }
+
+/** A real (tiny) JPEG, as the edge sends: base64 starting with /9j/. */
+export const picture = (shade: number) => {
+  const data = Buffer.alloc(16 * 16 * 4, shade);
+  return Buffer.from(jpegJs.encode({ data, width: 16, height: 16 }, 80).data).toString('base64');
+};
+
+const rand = (seed: number) => {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296 - 0.5;
+  };
+};
+/** A deterministic 128-d unit fingerprint; `noise` nudges it slightly (same person, another frame). */
+export const fp = (seed: number, noise = 0) => {
+  const base = rand(seed * 7919 + 1);
+  const jitter = rand(seed * 104729 + noise * 31 + 7);
+  const v = new Float32Array(128);
+  for (let i = 0; i < 128; i++) v[i] = base() + (noise ? jitter() * 0.1 : 0);
+  const n = Math.hypot(...v);
+  const out = v.map((x) => x / n);
+  return Buffer.from(out.buffer).toString('base64');
+};
+

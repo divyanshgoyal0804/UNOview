@@ -1,6 +1,6 @@
 import type { AdapterContext, DeviceAdapter, EventStream, PlaybackRequest, PtzController } from '../adapter.js';
 import { DahuaEvents } from './dahua-events.js';
-import { DahuaPtz, dahuaChannelHasPtz } from './dahua-ptz.js';
+import { DahuaPtz, dahuaChannelHasPtz, dahuaRemoteModels, isPtzModel } from './dahua-ptz.js';
 import { DeviceHttpClient, parseKeyValueLines } from '../../http/digest-client.js';
 import { normalizeDeviceMediaUri } from '../../security/network-policy.js';
 import {
@@ -314,14 +314,24 @@ export class DahuaHttpAdapter extends VendorChannelAdapter {
     this.events = new DahuaEvents(this.http);
   }
 
-  /** Profiles with best-effort PTZ detection per channel (`getCurrentProtocolCaps`; UNVERIFIED on hardware). */
+  /**
+   * Profiles with best-effort PTZ detection per channel. On an NVR the camera model behind the
+   * channel decides (the NVR's own `getCurrentProtocolCaps` says PTZ for every channel — seen on a
+   * CP Plus CP-UNR-108F1 with eight fixed domes); otherwise `getCurrentProtocolCaps`.
+   */
   override async getMediaProfiles(): Promise<MediaProfile[]> {
     this.ptzProfiles ??= (async () => {
       const profiles = await super.getMediaProfiles();
       const channels = [...new Set(profiles.map((p) => this.parseToken(p.token).channel))];
+      const models = await dahuaRemoteModels(this.http);
       const withPtz = new Set<number>();
       for (let i = 0; i < channels.length; i += 4) {
-        await Promise.all(channels.slice(i, i + 4).map(async (ch) => ((await dahuaChannelHasPtz(this.http, ch)) ? withPtz.add(ch) : undefined)));
+        await Promise.all(
+          channels.slice(i, i + 4).map(async (ch) => {
+            const model = models.get(ch);
+            if (model !== undefined ? isPtzModel(model) : await dahuaChannelHasPtz(this.http, ch)) withPtz.add(ch);
+          }),
+        );
       }
       return profiles.map((p) => ({ ...p, hasPtz: withPtz.has(this.parseToken(p.token).channel) }));
     })().catch((err) => {

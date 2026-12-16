@@ -10,6 +10,7 @@ import { AttendanceService } from './attendance-service.js';
 import { BiometricService } from './biometric-service.js';
 import { WorkforceConfigService } from './config-service.js';
 import { EmployeeService } from './employee-service.js';
+import { FaceLearningService } from './face-learning-service.js';
 import { IngestService } from './ingest-service.js';
 import { WorkforceJobs } from './jobs.js';
 import { SmtpMailer, type Mailer } from './mailer.js';
@@ -55,10 +56,12 @@ export function createWorkforce(deps: {
   });
   const biometrics = new BiometricService({ db, edge, cipher, config: configService, faceAllowed });
   const ingest = new IngestService({ db, attendance, biometrics, occupancy, notify, log, now });
-  const jobs = new WorkforceJobs({ db, attendance, occupancy, reports, notify, log, now });
+  const faceLearning = new FaceLearningService({ db, cipher, biometrics, config: configService, ingest, log, now });
+  const jobs = new WorkforceJobs({ db, attendance, occupancy, reports, notify, log, now, faceLearning });
+
   const visitors = new VisitorService(db, now);
   const employees = new EmployeeService(db, () => localDate(now(), config.SITE_TIMEZONE));
-  return { attendance, occupancy, reports, notify, config: configService, biometrics, ingest, jobs, visitors, employees, faceAllowed, emailEnabled: Boolean(mailer), now };
+  return { attendance, occupancy, reports, notify, config: configService, biometrics, ingest, faceLearning, jobs, visitors, employees, faceAllowed, emailEnabled: Boolean(mailer), now };
 }
 
 export type Workforce = ReturnType<typeof createWorkforce>;

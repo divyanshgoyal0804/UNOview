@@ -6,6 +6,7 @@ import { Dialog, useAction } from '../../components/wfui';
 import { request } from '../../lib/api';
 import { tabsFor, WfContext, wfClient, type Structure, type WfMe, type WfNotification, type WfOrg } from '../../lib/wf';
 import { AttendancePage } from './Attendance';
+import { FacesPage } from './Faces';
 import { EmployeeDetailPage, EmployeesPage, MyAttendancePage } from './Employees';
 import { OccupancyPage } from './Occupancy';
 import { OverviewPage } from './Overview';
@@ -134,6 +135,7 @@ function OrgView({ me, org, onSelect, onOrgsChanged }: { me: WfMe; org: WfOrg; o
             <Route path="employees" element={<EmployeesPage />} />
             <Route path="employees/:id" element={<EmployeeDetailPage />} />
             <Route path="attendance" element={<AttendancePage />} />
+            <Route path="faces" element={<FacesPage />} />
             <Route path="visitors" element={<VisitorsPage />} />
             <Route path="occupancy" element={<OccupancyPage />} />
             <Route path="departments" element={<DepartmentsPage />} />

@@ -22,6 +22,8 @@ export type AlertType = (typeof ALERT_TYPES)[number];
 export const settingsPatchSchema = z
   .object({
     faceRecognition: z.boolean(),
+    captureUnknownFaces: z.boolean(),
+    unknownFaceShots: z.number().int().min(5).max(10),
     consentVersion: z.string().trim().min(1).max(32),
     consentText: z.string().trim().min(20).max(5000),
     acceptThreshold: z.number().min(0.3).max(0.9),
@@ -40,7 +42,7 @@ export const settingsPatchSchema = z
     summaryTime: hhmm.nullable(),
     summaryEmails: z.array(z.email()).max(50),
     alerts: z.partialRecord(z.enum(ALERT_TYPES), z.boolean()),
-    retention: z.object({ eventsDays: days, unidentifiedDays: days, visitorDays: days, reportsDays: days, notificationsDays: days }).partial(),
+    retention: z.object({ eventsDays: days, unidentifiedDays: days, facesDays: z.number().int().min(1).max(90), visitorDays: days, reportsDays: days, notificationsDays: days }).partial(),
   })
   .partial()
   .strict();
@@ -49,6 +51,9 @@ export type SettingsPatch = z.infer<typeof settingsPatchSchema>;
 export const DEFAULT_SETTINGS = {
   /** Explicit opt-in: attendance, visitors and counting work without it. */
   faceRecognition: false,
+  /** Opt-in, needs faceRecognition: keep face crops of people who are not identified, for review. */
+  captureUnknownFaces: false,
+  unknownFaceShots: 6,
   consentVersion: '2026-01',
   consentText:
     'I agree that my employer may create a numerical face template from photographs of me and use it, on equipment at the workplace, to record my entry and exit for attendance. The photographs used for enrollment are not kept. I can decline or withdraw at any time without penalty and use manual attendance instead; withdrawal deletes the template.',
@@ -80,7 +85,7 @@ export const DEFAULT_SETTINGS = {
     aiFailure: true,
     processingFailure: true,
   } as Record<AlertType, boolean>,
-  retention: { eventsDays: 365, unidentifiedDays: 30, visitorDays: 180, reportsDays: 730, notificationsDays: 90 },
+  retention: { eventsDays: 365, unidentifiedDays: 30, facesDays: 7, visitorDays: 180, reportsDays: 730, notificationsDays: 90 },
 };
 export type Settings = typeof DEFAULT_SETTINGS;
 

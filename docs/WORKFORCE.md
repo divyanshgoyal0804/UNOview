@@ -8,7 +8,7 @@ UNOview: same server, database, sign-ins, edge agent and web app.
 ```
 CP Plus NVR ──RTSP──▶ edge agent: FFmpeg → person detector (YOLOX-s) → tracker → entry/exit line
                           └─ only if enabled and enrolled: face detector (YuNet) → quality → embedding (SFace) → match
-                          │  structured events {camera, time, direction, identity, score}  (no images, no embeddings)
+                          │  structured events {camera, time, direction, identity, score}  (no images, no embeddings; face crops of unidentified people only if opted in, see §7)
                           ▼  outbound WSS; queued on disk and re-sent until acknowledged
                      central: verify camera + consent → de-duplicate → attendance, occupancy, alerts, reports
 ```
@@ -138,14 +138,39 @@ Each site shows **Live / Partly live / Not live / Manual only** with the last up
 
 * Off by default; explicit, versioned consent; withdrawal deletes the template at once; manual attendance
   is always available; enrollment is never automatic or part of import.
-* Enrollment photos are passed to the edge for feature extraction and discarded. Camera frames and face
-  crops are not stored or sent. Unknown people's embeddings exist only in memory during comparison.
+* Enrollment photos are passed to the edge for feature extraction and discarded. Camera frames are never
+  stored or sent. Unless "Learn faces from cameras" is on (below), unknown people's embeddings exist only
+  in memory during comparison.
+* **Learning faces from cameras (separate opt-in, off by default, needs recognition on):** Settings →
+  Privacy → "Learn faces from cameras". For each person who crosses an entry/exit line, the edge keeps the
+  clearest face crops (160×160 JPEG) with their face fingerprints in memory and sends them after the crossing
+  event: 5–10 for someone it did not recognise (unknown or uncertain), 2 for an employee it did. Never on
+  monitoring cameras, never written to the edge disk (a short in-memory queue of 30 sets, 30 minutes, while
+  central is unreachable). Central stores crops and fingerprints encrypted with the biometric key.
+  * Unrecognised faces are grouped by person (one group per person, as far as the fingerprints can tell).
+    In **Workforce → Faces**, people with *events.review* (org admin, HR admin, security manager) open a
+    group and name it ("This is…", or "Yes, it's …" when the camera had a guess), split off pictures of
+    someone else ("Not the same person", which also records that those people differ), merge two groups
+    of one person, or delete a group. Naming needs an **active employee with active consent** (record a
+    Google Form or paper consent as *recorded* with the form reference); it switches them to face attendance.
+  * Named pictures, plus pictures from confident matches (score ≥ max(accept threshold + 0.15, 0.6)), are
+    the employee's *confirmed camera samples*. Each edge receives up to 40 varied samples per employee
+    (near-duplicates skipped) and matches a face against all of them, so recognition learns the real
+    cameras rather than phone photos. Less confident matches wait on the employee's page ("Camera face
+    pictures") to be confirmed or removed; removed pictures are never matched against.
+  * Every picture view is in the audit log. Groups nobody names, and removed pictures, are deleted after
+    *retention.facesDays* (default 7, at most 90). An employee's samples are deleted when consent is
+    withdrawn, the template is deleted, or the employee is deactivated or archived. Groups that are clearly
+    one person are merged automatically with each retention run, never across a "not the same person" mark.
+  * Switching the setting off stops new pictures at once; stored ones stay until deleted or expired. This
+    photographs everyone who crosses, **including employees who declined face recognition**: say so on the
+    entrance notice, and get advice before using it.
 * Templates: AES-256-GCM at rest, never returned by any API, sent to the site's edge over the
   authenticated socket, held in memory only, dropped after 24 h without contact.
 * Central re-checks consent on every event and strips the identity otherwise.
 * Role checks and organisation/branch filtering are enforced on the server. Biometric actions, exports,
   corrections and configuration changes are written to the audit log. Sensitive routes are rate limited.
-* Retention (configurable): unidentified sightings 30 days, entry/exit records 365, visitor details 180
+* Retention (configurable): unnamed face groups 7 days, unidentified sightings 30 days, entry/exit records 365, visitor details 180
   (then anonymised), summaries 730, notifications 90. Daily attendance records are kept.
 * Turning recognition off for an organisation stops all matching and sending of templates; the encrypted
   templates stay until consent is withdrawn or the employee leaves.
@@ -170,13 +195,19 @@ answer 404. `O` = `/orgs/:orgId`.
 | Attendance | `GET O/attendance?date\|from&to&branchId&departmentId&status&q` · `GET O/employees/:id/attendance` · `POST O/attendance/record` · `POST O/employees/:id/corrections` · `GET O/corrections` · `POST O/corrections/:id/decide` · `GET O/export/attendance?format=csv\|xlsx` |
 | Self | `GET O/self` · `GET O/self/attendance` · `POST/DELETE O/self/consent` · `POST O/self/corrections` |
 | Visitors | `GET/POST O/visits` · `POST O/visits/pass` · `POST O/visits/:id/{approve,reject,checkin,checkout,cancel}` · `GET O/hosts` |
-| Sightings | `GET O/events?filter=all\|pending\|unidentified` · `POST O/events/:id/review` |
+| Sightings | `GET O/events?filter=all\|pending\|unidentified` · `POST O/events/:id/review` · `GET O/events/:id/faces/:seq` (JPEG, audited) · `DELETE O/events/:id/faces` |
+| Faces | `GET O/faces/groups?branchId&limit&offset` · `GET/DELETE O/faces/groups/:id` · `POST O/faces/groups/:id/{assign,split,merge}` · `GET O/faces/samples/:id/image` (JPEG, audited) · `POST O/faces/samples/:id/{confirm,reject}` · `GET O/employees/:id/face-samples` |
 | Occupancy | `GET O/occupancy` · `GET O/occupancy/history` · `POST O/occupancy/corrections` · `POST O/occupancy/mark-left` |
 | Analytics, reports | `GET O/overview` · `GET O/analytics` · `GET/POST O/reports` · `GET O/reports/:id` · `GET O/reports/:id/download?format=csv\|xlsx\|txt` |
 | Operations | `GET O/health` · `GET O/notifications` · `POST O/notifications/read` |
 
 Edge integration uses the existing `/api/edge/connect` WebSocket: RPC `setWorkforceConfig`, `faceExtract`;
-messages `workforce` (events), `workforceAck`, `workforceHealth`.
+messages `workforce` (events), `workforceAck`, `workforceHealth`, `workforceFaces` (opt-in face crops, best effort).
+`workforceFaces` carries `images` plus, from agents that learn faces, `vectors` (one fingerprint per image),
+`quality`, `identity`, `employeeId`, `score` and `model`; older agents send images only (stored, never grouped).
+The config's `capture` is `{maxShots, matchedShots}` and `face.samples` lists confirmed camera samples
+(an employee appears many times; the runner-up in matching is always a different employee). Both are
+optional, so older agents and servers ignore them.
 
 ## 9. Real-world test with the CP Plus NVR and Windows edge laptop
 

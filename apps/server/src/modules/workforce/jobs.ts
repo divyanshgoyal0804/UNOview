@@ -29,6 +29,8 @@ export class WorkforceJobs {
       notify: NotifyService;
       log: FastifyBaseLogger;
       now: () => Date;
+      /** Keeps face groups tidy after retention: recount and merge. */
+      faceLearning?: { pruneEmployeeSamples(orgId: string): Promise<number>; refreshOrg(orgId: string): Promise<void>; mergeGroups(orgId: string): Promise<number> };
     },
   ) {
     this.startedAt = deps.now().getTime();
@@ -182,13 +184,22 @@ export class WorkforceJobs {
       ),
       notifications: await run('DELETE FROM wf_notifications WHERE org_id = $1 AND created_at < $2', [org.id, ago(r.notificationsDays)]),
       reports: await run('DELETE FROM wf_reports WHERE org_id = $1 AND generated_at < $2', [org.id, ago(r.reportsDays)]),
+      faces: await run("DELETE FROM wf_face_samples WHERE org_id = $1 AND (employee_id IS NULL OR status <> 'confirmed') AND captured_at < $2", [org.id, ago(r.facesDays)]),
       snapshots: await run('DELETE FROM wf_occupancy_snapshots WHERE org_id = $1 AND at < $2', [org.id, ago(r.eventsDays)]),
       templates: await run(
         `DELETE FROM wf_face_templates t USING wf_employees e WHERE t.employee_id = e.id AND e.org_id = $1 AND
            (e.status <> 'active' OR NOT EXISTS (SELECT 1 FROM wf_consents c WHERE c.id = t.consent_id AND c.withdrawn_at IS NULL))`,
         [org.id],
+      ),      employeeFaces: await run(
+        `DELETE FROM wf_face_samples s USING wf_employees e WHERE s.employee_id = e.id AND e.org_id = $1 AND
+           (e.status <> 'active' OR NOT EXISTS (SELECT 1 FROM wf_consents c WHERE c.employee_id = e.id AND c.withdrawn_at IS NULL))`,
+        [org.id],
       ),
+      faceGroups: await run('DELETE FROM wf_face_clusters k WHERE k.org_id = $1 AND NOT EXISTS (SELECT 1 FROM wf_face_samples s WHERE s.cluster_id = k.id)', [org.id]),
     };
+    await this.deps.faceLearning?.pruneEmployeeSamples(org.id);
+    await this.deps.faceLearning?.refreshOrg(org.id);
+    await this.deps.faceLearning?.mergeGroups(org.id);
     await run('DELETE FROM wf_coverage_gaps g USING sites s, wf_branches b WHERE g.site_id = s.id AND s.wf_branch_id = b.id AND b.org_id = $1 AND g.to_at < $2', [org.id, ago(r.eventsDays)]);
     if (Object.values(removed).some(Boolean)) await audit(db, { action: 'wf.retention', target: org.id, detail: removed });
   }

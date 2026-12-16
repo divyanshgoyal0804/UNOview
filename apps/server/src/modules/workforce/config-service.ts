@@ -9,6 +9,7 @@ import type { CredentialCipher } from '../../lib/crypto.js';
 import { audit } from '../auth/auth-service.js';
 import type { DeviceService } from '../devices/device-service.js';
 import type { EdgeHub } from '../edge/edge-hub.js';
+import { CONFIG_BYTES_LIMIT, decode, fitSamples, MATCHED_SHOTS, MAX_SAMPLES_PER_EMPLOYEE, pickDiverse, SAMPLE_BYTES_BUDGET } from './face-groups.js';
 import { loadOrg } from './org.js';
 
 export const FACE_MODEL = 'sface-2021dec';
@@ -77,8 +78,13 @@ export class WorkforceConfigService {
         minSharpness: settings.minSharpness,
         templates: await this.templates(site.org_id, site.branch_id, siteId),
       };
+      // Whatever room is left in one edge message (cameras, templates) is shared out to camera samples.
+      const used = JSON.stringify({ cameras, face }).length;
+      face.samples = await this.samples(site.org_id, site.branch_id, siteId, CONFIG_BYTES_LIMIT - used);
     }
-    return { cameras, face };
+    // Capturing faces of unidentified people is a separate opt-in on top of recognition.
+    const capture = face && settings.captureUnknownFaces ? { maxShots: settings.unknownFaceShots, matchedShots: MATCHED_SHOTS } : null;
+    return { cameras, face, capture };
   }
 
   private async templates(orgId: string, branchId: string, siteId: string): Promise<FaceTemplate[]> {
@@ -102,6 +108,44 @@ export class WorkforceConfigService {
     return out;
   }
 
+  /**
+   * Confirmed camera samples of the employees this site recognises (same rules as templates, minus the photo
+   * template): a varied set of at most MAX_SAMPLES_PER_EMPLOYEE each, MAX_SAMPLES_TOTAL in all.
+   */
+  private async samples(orgId: string, branchId: string, siteId: string, budgetBytes: number): Promise<FaceTemplate[]> {
+    const { rows } = await this.deps.db.query(
+      `SELECT s.id, s.employee_id, s.vector_enc, s.quality FROM wf_face_samples s
+       JOIN wf_employees e ON e.id = s.employee_id
+       WHERE e.org_id = $1 AND (e.branch_id = $2 OR e.site_id = $3) AND e.status = 'active' AND e.attendance_method = 'face'
+         AND s.status = 'confirmed' AND s.model = $4 AND s.vector_enc IS NOT NULL
+         AND EXISTS (SELECT 1 FROM wf_consents c WHERE c.employee_id = e.id AND c.withdrawn_at IS NULL)
+       ORDER BY (e.site_id = $3) DESC NULLS LAST, e.id, s.quality DESC, s.captured_at DESC`,
+      [orgId, branchId, siteId, FACE_MODEL],
+    );
+    const byEmployee = new Map<string, { id: string; vector: Float32Array; quality: number; enc: string }[]>();
+    for (const r of rows) {
+      let plain: string;
+      try {
+        plain = this.deps.cipher.decrypt(r.vector_enc);
+      } catch {
+        continue;
+      }
+      const list = byEmployee.get(r.employee_id) ?? [];
+      list.push({ id: r.id, vector: decode(plain), quality: r.quality, enc: plain });
+      byEmployee.set(r.employee_id, list);
+    }
+    const per: [string, string[]][] = [];
+    for (const [employeeId, items] of byEmployee) {
+      const keep = pickDiverse(items, MAX_SAMPLES_PER_EMPLOYEE);
+      const enc = new Map(items.map((it) => [it.id, it.enc]));
+      per.push([employeeId, keep.map((id) => enc.get(id)!)]);
+    }
+    const out = fitSamples(per, Math.min(SAMPLE_BYTES_BUDGET, budgetBytes));
+    const offered = per.reduce((n, [, v]) => n + v.length, 0);
+    if (out.length < offered) this.deps.log.warn({ siteId, sent: out.length, offered }, 'more face samples than one edge config can carry; each employee keeps their best');
+    return out;
+  }
+
   private async saveStatus(siteId: string, status: Partial<WorkforceStatus>): Promise<void> {
     await this.deps.db.query('INSERT INTO wf_edge_health (site_id, status) VALUES ($1, $2) ON CONFLICT (site_id) DO UPDATE SET status = EXCLUDED.status', [siteId, JSON.stringify(status)]);
   }
@@ -111,8 +155,9 @@ export class WorkforceConfigService {
     try {
       const config = await this.build(siteId);
       const status = await this.deps.edge.setWorkforceConfig(siteId, config);
-      if (config.face?.templates.length) {
-        await audit(this.deps.db, { action: 'wf.templates_sent', target: siteId, detail: { count: config.face.templates.length } });
+      const sent = (config.face?.templates.length ?? 0) + (config.face?.samples?.length ?? 0);
+      if (sent) {
+        await audit(this.deps.db, { action: 'wf.templates_sent', target: siteId, detail: { count: sent } });
       }
       await this.saveStatus(siteId, status);
       if (config.face && status.faceReason) await this.deps.onFaceUnavailable?.(siteId, status.faceReason);

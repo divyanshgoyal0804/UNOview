@@ -1,7 +1,7 @@
 /** Attendance table with filters and export, manual check-in/out, sighting review and correction requests. */
 import { useState, type FormEvent } from 'react';
 import { Button, ErrorNote, Field, Input, Notice, Segmented, Select, toolbarSelectCls, useData, usePoll } from '../../components/ui';
-import { Resource, Table, useAction } from '../../components/wfui';
+import { Dialog, Resource, Table, useAction } from '../../components/wfui';
 import { clock, STATUS_LABEL, todayIn, useWf, words, zonedIso, type AttendanceRow, type Correction, type EntryEvent, type Visit } from '../../lib/wf';
 import { AttendanceTable } from './AttendanceTable';
 import { EmployeePicker } from './pickers';
@@ -118,6 +118,7 @@ function Review() {
   const events = useData(() => api.get<{ events: EntryEvent[] }>('/events', { filter, date, branchId, limit: 200 }), [filter, date]);
   const visits = useData(() => (can('visitors.read') ? api.get<{ visits: Visit[] }>('/visits', { branchId }) : Promise.resolve({ visits: [] })), []);
   const [assigning, setAssigning] = useState<string | null>(null);
+  const [faces, setFaces] = useState<EntryEvent | null>(null);
   const action = useAction();
   const review = (id: string, body: Record<string, string>) =>
     void action.run(async () => {
@@ -139,13 +140,21 @@ function Review() {
         {(d) => (
           <Table
             empty={filter === 'pending' ? 'No uncertain matches are waiting.' : 'No sightings on this date.'}
-            head={['Time', 'Camera', 'Direction', 'Person', 'Match', 'Action']}
+            head={['Time', 'Camera', 'Direction', 'Face', 'Person', 'Match', 'Action']}
             rows={d.events.map((e) => ({
               key: e.id,
               cells: [
                 <span className="whitespace-nowrap tabular">{new Date(e.at).toLocaleDateString()} {clock(e.at, org.timezone)}</span>,
                 e.cameraName ?? (e.source === 'camera' ? 'Removed camera' : 'Recorded by staff'),
                 e.direction === 'seen' ? 'Seen' : e.direction === 'in' ? 'In' : 'Out',
+                e.faces > 0 ? (
+                  <button type="button" onClick={() => setFaces(e)} className="flex items-center gap-2 rounded-md text-left text-xs text-accent hover:underline" aria-label={`Show ${e.faces} pictures of this person`}>
+                    <img src={api.url(`/events/${e.id}/faces/0`)} alt="" loading="lazy" className="size-12 rounded-md border border-line object-cover" />
+                    {e.faces > 1 && <span>+{e.faces - 1}</span>}
+                  </button>
+                ) : (
+                  <span className="text-faint">—</span>
+                ),
                 e.employeeName ? `${e.employeeName}${e.review === 'pending' ? ' (suggested)' : ''}` : (e.visitorName ?? 'Unidentified'),
                 <span className="capitalize text-muted">{words(e.identity)}{e.score !== null ? ` ${e.score.toFixed(2)}` : ''}{e.suppressed ? ' · duplicate' : ''}</span>,
                 assigning === e.id ? (
@@ -171,6 +180,32 @@ function Review() {
           />
         )}
       </Resource>
+      {faces && (
+        <Dialog title={`Unidentified person · ${faces.cameraName ?? ''} · ${clock(faces.at, org.timezone)}`} onClose={() => setFaces(null)} wide>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            {Array.from({ length: faces.faces }, (_, i) => (
+              <img key={i} src={api.url(`/events/${faces.id}/faces/${i}`)} alt={`Picture ${i + 1} of ${faces.faces}`} className="aspect-square w-full rounded-md border border-line object-cover" />
+            ))}
+          </div>
+          <p className="mt-3 text-xs text-muted">Clearest first. Viewing is recorded in the audit log. Use Identify to link this sighting to a visitor or employee once you know who it was.</p>
+          <div className="mt-3 flex gap-2">
+            <Button
+              variant="danger"
+              busy={action.busy}
+              onClick={() =>
+                window.confirm('Delete these pictures now? The sighting itself is kept.') &&
+                void action.run(async () => {
+                  await api.del(`/events/${faces.id}/faces`);
+                  setFaces(null);
+                  events.reload();
+                })
+              }
+            >
+              Delete pictures
+            </Button>
+          </div>
+        </Dialog>
+      )}
     </>
   );
 }

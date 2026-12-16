@@ -3,7 +3,7 @@ import { dispatchMediaRpc, mediaErrorCode, MEDIA_RPC_METHODS, type MediaGateway,
 import { MediaMtxError } from '../media/mediamtx-client.js';
 import type { DeviceEvent, WatchState } from '../events/types.js';
 import type { DeviceGateway } from './device-runtime.js';
-import type { WorkforceEvent, WorkforceHealth, WorkforceRpcHandler } from '../workforce/types.js';
+import type { WorkforceEvent, WorkforceFaceShots, WorkforceHealth, WorkforceRpcHandler } from '../workforce/types.js';
 
 /**
  * Edge <-> central wire protocol (JSON over WebSocket, edge dials out).
@@ -71,6 +71,8 @@ export type EdgeMessage =
   /** central → edge: these event ids are stored (or permanently refused) and may leave the outbox. */
   | { type: 'workforceAck'; ids: string[] }
   | { type: 'workforceHealth'; health: WorkforceHealth }
+  /** edge → central: face crops of an unidentified person (opt-in capture). Best effort, not acknowledged. */
+  | ({ type: 'workforceFaces' } & WorkforceFaceShots)
   /** edge → central: log lines (best effort; secrets are redacted on the edge before sending). */
   | { type: 'log'; lines: EdgeLogLine[] }
   | { type: 'req'; id: string; method: RpcMethod; params: unknown[] }

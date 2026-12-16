@@ -1,5 +1,5 @@
 /** Edge side of Workforce Intelligence: RPC handler, outbox delivery and health reports. */
-import type { EdgeMessage, FaceExtractResult, WorkforceCameraConfig, WorkforceRpcHandler } from '@unoview/device-sdk';
+import type { EdgeMessage, FaceExtractResult, WorkforceCameraConfig, WorkforceFaceShots, WorkforceRpcHandler } from '@unoview/device-sdk';
 import jpeg from 'jpeg-js';
 import type { InferenceScheduler } from '../analytics/scheduler.js';
 import type { FrameSource, LogFn } from '../analytics/types.js';
@@ -13,6 +13,9 @@ import { WorkforceManager } from './pipeline.js';
 export const TEMPLATE_OFFLINE_TTL_MS = 24 * 3600_000;
 const BATCH = 50;
 const HEALTH_MS = 30_000;
+/** Face crops wait in memory only (never on disk), briefly and in small numbers, for the link to central. */
+const MAX_QUEUED_SHOTS = 30;
+const SHOTS_TTL_MS = 30 * 60_000;
 
 export interface EdgeWorkforceOptions {
   scheduler: InferenceScheduler;
@@ -33,6 +36,7 @@ export interface EdgeWorkforceOptions {
 export function createEdgeWorkforce(opts: EdgeWorkforceOptions) {
   const outbox = new Outbox({ ...(opts.outboxFile && { file: opts.outboxFile }), onError: (err) => opts.log('warn', 'cannot save the attendance outbox', { error: err.message }) });
   let engineLoad: Promise<FaceEngine> | null = null;
+  let shots: { item: WorkforceFaceShots; queuedAt: number }[] = [];
   const loadFaces = () => {
     if (opts.faceEnabled === false) return Promise.reject(new Error('face recognition is disabled on this edge'));
     return (engineLoad ??= opts.loadFaces().catch((err) => {
@@ -48,6 +52,11 @@ export function createEdgeWorkforce(opts: EdgeWorkforceOptions) {
       outbox.add(event);
       pump();
     },
+    emitFaces: (item) => {
+      shots.push({ item, queuedAt: Date.now() });
+      if (shots.length > MAX_QUEUED_SHOTS) shots.splice(0, shots.length - MAX_QUEUED_SHOTS);
+      pump();
+    },
     log: opts.log,
     ...(opts.settleMs !== undefined && { settleMs: opts.settleMs }),
   });
@@ -55,9 +64,17 @@ export function createEdgeWorkforce(opts: EdgeWorkforceOptions) {
   let lastContact = Date.now();
   function pump(): void {
     const batch = outbox.take(BATCH, Date.now());
-    if (!batch.length) return;
-    if (!opts.send({ type: 'workforce', events: batch })) outbox.resetInFlight();
-    else lastContact = Date.now();
+    if (batch.length) {
+      if (!opts.send({ type: 'workforce', events: batch })) {
+        outbox.resetInFlight();
+        return;
+      }
+      lastContact = Date.now();
+    }
+    // After the events, so central normally has the event before its pictures.
+    const now = Date.now();
+    shots = shots.filter((s) => now - s.queuedAt < SHOTS_TTL_MS);
+    while (shots.length && opts.send({ type: 'workforceFaces', ...shots[0]!.item })) shots.shift();
   }
 
   const report = () => {
@@ -129,6 +146,7 @@ export function createEdgeWorkforce(opts: EdgeWorkforceOptions) {
       clearInterval(healthTimer);
       if (firstReport) clearTimeout(firstReport);
       await manager.close();
+      shots = [];
       outbox.flush();
     },
   };

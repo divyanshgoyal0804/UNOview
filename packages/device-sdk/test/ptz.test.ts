@@ -9,6 +9,7 @@ import {
   PTZ_DEADMAN_MS,
   dahuaMoveCode,
   dahuaSpeed,
+  isPtzModel,
   probeDevice,
   type DeviceAdapter,
   type DeviceRef,
@@ -136,6 +137,26 @@ describe('Dahua ptz.cgi (dahua-http)', () => {
     emu = await startOnvifEmulator({ onvif: false, vendorApi: 'dahua', kind: 'nvr', channels: 2, ptz: false });
     const none = await probeDevice(new AdapterRegistry(), { deviceServiceUrl: base(emu), credentials: creds }, ctx, { adapterId: 'dahua-http' });
     expect(none.profiles.some((p) => p.hasPtz)).toBe(false);
+  });
+
+  it('on an NVR, the camera model behind each channel decides, not the NVR caps (which say PTZ everywhere)', async () => {
+    emu = await startOnvifEmulator({
+      onvif: false,
+      vendorApi: 'dahua',
+      kind: 'nvr',
+      channels: 4,
+      ptz: true,
+      remoteModels: ['CP-UNC-DA21PL3C-Y', 'CP-UNP-4025L10-DS', 'DH-SD49225XA-HNR', ''],
+    });
+    const report = await probeDevice(new AdapterRegistry(), { deviceServiceUrl: base(emu), credentials: creds }, ctx, { adapterId: 'dahua-http' });
+    const ptzChannels = [...new Set(report.profiles.filter((p) => p.hasPtz).map((p) => p.videoSourceToken))].sort();
+    // ch1 fixed dome: no; ch2/ch3 PTZ models: yes; ch4 no model reported: falls back to caps (true here).
+    expect(ptzChannels).toEqual(['ch2', 'ch3', 'ch4']);
+  });
+
+  it('isPtzModel', () => {
+    for (const m of ['CP-UNP-2025L10-DS', 'DH-SD49225XA-HNR', 'SD1A404XB-GNR', 'DH-PTZ1C203UE-GN-W', 'IPC-XYZ-SD']) expect(isPtzModel(m), m).toBe(true);
+    for (const m of ['CP-UNC-DA21PL3C-Y', 'CP-UNC-TA21L3', 'DH-IPC-HDW1230SP', 'CP-UNR-108F1', 'HDSD-123']) expect(isPtzModel(m), m).toBe(false);
   });
 });
 

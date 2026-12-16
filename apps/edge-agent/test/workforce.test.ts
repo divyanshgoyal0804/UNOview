@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import os from 'node:os';
 import path from 'node:path';
 import jpeg from 'jpeg-js';
-import type { WorkforceCameraConfig, WorkforceConfig, WorkforceEvent } from '@unoview/device-sdk';
+import type { WorkforceCameraConfig, WorkforceConfig, WorkforceEvent, WorkforceFaceShots } from '@unoview/device-sdk';
 import { afterEach, describe, expect, it } from 'vitest';
 import { InferenceScheduler } from '../src/analytics/scheduler.js';
 import type { Detection, Detector, Frame, FrameSource } from '../src/analytics/types.js';
@@ -122,6 +122,29 @@ describe('matching', () => {
   it('says no_face when nothing usable was seen', () => {
     expect(vote([])).toEqual({ identity: 'no_face' });
   });
+  it('TemplateIndex: the runner-up is a different employee, not another sample of the best one', () => {
+    const idx = new TemplateIndex([
+      { employeeId: ASHA, vector: b64(vec([1, 0, 0])) },
+      { employeeId: ASHA, vector: b64(vec([0.99, 0.05, 0])) },
+      { employeeId: RAVI, vector: b64(vec([0, 0, 1])) },
+    ]);
+    const hit = idx.search(vec([1, 0, 0]))!;
+    expect(hit.employeeId).toBe(ASHA);
+    expect(hit.score).toBeCloseTo(1, 5);
+    expect(hit.second).toBeCloseTo(0, 5);
+  });
+  it('IdentityVoter matches with several samples per employee', () => {
+    const idx = new TemplateIndex([
+      { employeeId: ASHA, vector: b64(vec([1, 0, 0])) },
+      { employeeId: ASHA, vector: b64(vec([0.98, 0.1, 0])) },
+      { employeeId: ASHA, vector: b64(vec([0.97, 0, 0.1])) },
+      { employeeId: RAVI, vector: b64(vec([0, 1, 0])) },
+    ]);
+    const v = new IdentityVoter(idx, matching);
+    v.add(vec([1, 0.02, 0]));
+    v.add(vec([1, 0, 0.02]));
+    expect(v.result()).toMatchObject({ identity: 'matched', employeeId: ASHA });
+  });
 });
 
 describe('outbox', () => {
@@ -240,6 +263,7 @@ const withFaces: WorkforceConfig['face'] = { ...matching, model: 'sface-2021dec'
 
 function rig(config: WorkforceConfig, opts: { faces?: FaceEngine | null } = {}) {
   const events: WorkforceEvent[] = [];
+  const shots: WorkforceFaceShots[] = [];
   const faces = opts.faces === undefined ? new FakeFaces() : opts.faces;
   const scheduler = new InferenceScheduler(async () => new Blobs());
   const manager = new WorkforceManager({
@@ -250,11 +274,12 @@ function rig(config: WorkforceConfig, opts: { faces?: FaceEngine | null } = {}) 
       return faces;
     },
     emit: (e) => void events.push(e),
+    emitFaces: (s) => void shots.push(s),
     log: () => undefined,
     settleMs: 100,
   });
   manager.setConfig(config);
-  return { events, manager, faces: faces as FakeFaces };
+  return { events, shots, manager, faces: faces as FakeFaces };
 }
 
 /** Walk blobs through the frame, one analysed frame per step. */
@@ -321,6 +346,105 @@ describe('workforce pipeline', () => {
     await until(() => r.events.length === 3);
     expect(r.events.map((e) => e.identity).sort()).toEqual(['matched', 'matched', 'unknown']);
     expect(new Set(r.events.map((e) => e.employeeId))).toEqual(new Set([ASHA, RAVI, undefined]));
+  });
+
+  it('captures face pictures of a stranger only, attached to their crossing, when capture is on', async () => {
+    const r = start({ cameras: [cam()], face: withFaces, capture: { maxShots: 5 } });
+    await walk([
+      { x: 60, value: 255, from: 170, to: 330 },
+      { x: 460, value: 200, from: 170, to: 330 },
+    ]);
+    await until(() => r.events.length === 2);
+    await until(() => r.shots.length === 1);
+    const stranger = r.events.find((e) => e.identity === 'unknown')!;
+    expect(r.shots[0]!.eventId).toBe(stranger.eventId);
+    expect(r.shots[0]!.cameraId).toBe('cam1');
+    expect(r.shots[0]!.images.length).toBeGreaterThanOrEqual(1);
+    expect(r.shots[0]!.images.length).toBeLessThanOrEqual(5);
+    const img = jpeg.decode(Buffer.from(r.shots[0]!.images[0]!, 'base64'));
+    expect([img.width, img.height]).toEqual([160, 160]);
+    // The event itself still carries no picture.
+    expect(JSON.stringify(r.events)).not.toMatch(/\/9j\//);
+  });
+
+  it('matched track sends matchedShots crops with fingerprints and the employee', async () => {
+    const r = start({ cameras: [cam()], face: withFaces, capture: { maxShots: 6, matchedShots: 2 } });
+    await walk([{ x: 200, value: 255, from: 170, to: 330 }]);
+    await until(() => r.shots.length === 1);
+    const s = r.shots[0]!;
+    expect(s).toMatchObject({ eventId: r.events[0]!.eventId, identity: 'matched', employeeId: ASHA, model: 'sface-2021dec' });
+    expect(s.images).toHaveLength(2);
+    expect(s.vectors).toHaveLength(2);
+    expect(s.quality).toHaveLength(2);
+  });
+
+  it('matchedShots absent or 0 sends nothing for matched people', async () => {
+    const r = start({ cameras: [cam()], face: withFaces, capture: { maxShots: 6, matchedShots: 0 } });
+    await walk([{ x: 200, value: 255, from: 170, to: 330 }]);
+    await until(() => r.events.length === 1);
+    await new Promise((res) => setTimeout(res, 150));
+    expect(r.shots).toEqual([]);
+  });
+
+  it('unknown track sends a unit fingerprint with every picture', async () => {
+    const r = start({ cameras: [cam()], face: withFaces, capture: { maxShots: 5 } });
+    await walk([{ x: 200, value: 200, from: 170, to: 330 }]);
+    await until(() => r.shots.length === 1);
+    const s = r.shots[0]!;
+    expect(s.identity).toBe('unknown');
+    expect(s.employeeId).toBeUndefined();
+    expect(s.vectors).toHaveLength(s.images.length);
+    for (const v of s.vectors!) {
+      const buf = Buffer.from(v, 'base64');
+      const f = new Float32Array(buf.buffer, buf.byteOffset, buf.byteLength / 4);
+      expect(Math.hypot(...f)).toBeCloseTo(1, 4);
+    }    // Five landmarks per picture, in the picture's own pixels, so central can re-align it for another model.
+    expect(s.landmarks).toHaveLength(s.images.length);
+    for (const pts of s.landmarks!) {
+      expect(pts).toHaveLength(5);
+      for (const [x, y] of pts) {
+        expect(x).toBeGreaterThanOrEqual(0);
+        expect(x).toBeLessThanOrEqual(160);
+        expect(y).toBeGreaterThanOrEqual(0);
+        expect(y).toBeLessThanOrEqual(160);
+      }
+    }
+  });
+
+  it('collects up to the configured number of pictures while the stranger is in view', async () => {
+    const r = start({ cameras: [cam()], face: withFaces, capture: { maxShots: 6 } });
+    await walk([{ x: 200, value: 200, from: 130, to: 330 }]);
+    await until(() => r.shots.length === 1);
+    expect(r.shots[0]!.images.length).toBe(6);
+  });
+
+  it('captures strangers even when nobody is enrolled yet', async () => {
+    const r = start({ cameras: [cam()], face: { ...withFaces!, templates: [] }, capture: { maxShots: 5 } });
+    await walk([{ x: 200, value: 200, from: 170, to: 330 }]);
+    await until(() => r.shots.length === 1);
+    expect(r.events[0]!.identity).toBe('unknown');
+  });
+
+  it('never captures pictures unless capture is configured', async () => {
+    const r = start({ cameras: [cam()], face: withFaces });
+    await walk([{ x: 200, value: 200, from: 170, to: 330 }]);
+    await until(() => r.events.length === 1);
+    await new Promise((res) => setTimeout(res, 150));
+    expect(r.shots).toEqual([]);
+    await r.manager.close();
+    // And not without recognition, even if capture is asked for.
+    const r2 = start({ cameras: [cam({ cameraId: 'cam2' })], face: null, capture: { maxShots: 5 } });
+    await walk([{ x: 200, value: 200, from: 170, to: 330 }], 'cam2');
+    await until(() => r2.events.length === 1);
+    expect(r2.shots).toEqual([]);
+  });
+
+  it('setConfig uses face.samples for matching', async () => {
+    const r = start({ cameras: [cam()], face: { ...withFaces!, templates: [], samples: [templates[0]!] } });
+    expect(r.manager.status().templates).toBe(1);
+    await walk([{ x: 200, from: 170, to: 330 }]);
+    await until(() => r.events.length === 1);
+    expect(r.events[0]).toMatchObject({ identity: 'matched', employeeId: ASHA });
   });
 
   it('counts people without any face processing when recognition is disabled', async () => {

@@ -227,7 +227,7 @@ export class EmployeeService {
     if (effective.shiftId !== undefined && effective.shiftId !== current.shiftId) await this.assignShift(this.db, id, effective.shiftId, this.today());
   }
 
-  /** Deactivating or archiving removes the face template; attendance history stays. */
+  /** Deactivating or archiving removes the face template and camera samples; attendance history stays. */
   async setStatus(access: Access, id: string, status: 'active' | 'inactive' | 'archived', userId: string): Promise<void> {
     await this.get(access, id);
     await this.db.query(
@@ -236,6 +236,7 @@ export class EmployeeService {
     );
     if (status !== 'active') {
       await this.db.query('DELETE FROM wf_face_templates WHERE employee_id = $1', [id]);
+      await this.db.query('DELETE FROM wf_face_samples WHERE employee_id = $1', [id]);
       await this.db.query("UPDATE wf_employees SET attendance_method = 'manual' WHERE id = $1", [id]);
       if (status === 'archived') await this.db.query('UPDATE wf_consents SET withdrawn_at = now(), withdrawn_by = $2 WHERE employee_id = $1 AND withdrawn_at IS NULL', [id, userId]);
     }

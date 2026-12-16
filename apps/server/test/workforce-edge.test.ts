@@ -23,11 +23,15 @@ class Camera implements FrameSource {
   stop(): void {}
 }
 
-const embedding = Float32Array.from([1, 0, 0, 0]);
+/** SFace-sized (128) unit fingerprints: the enrolled employee is axis 0, a stranger axis 3. */
+const axis = (i: number) => Float32Array.from({ length: 128 }, (_, j) => (j === i ? 1 : 0));
+const embedding = axis(0);
+/** When set, whoever walks in is nobody enrolled. */
+let stranger = false;
 const faces: FaceEngine = {
   detect: async (_f, r) => [{ box: { x1: r.x1 + 10, y1: r.y1 + 5, x2: r.x1 + 60, y2: r.y1 + 55 }, score: 0.95, landmarks: [[0, 0], [0, 0], [0, 0], [0, 0], [0, 0]] }],
   quality: () => ({ ok: true, facePx: 80, sharpness: 100, brightness: 120 }),
-  embed: async () => embedding,
+  embed: async () => (stranger ? axis(3) : embedding),
 };
 
 let w: World;
@@ -41,7 +45,7 @@ beforeAll(async () => {
   w = await createWorld();
   await w.admin('PATCH', w.url(''), { settings: { faceRecognition: true } });
   employeeId = await w.employee('W1', { fullName: 'Walking Wen' });
-  w.edge.faces.set(jpeg('wen'), [1, 0, 0, 0]);
+  w.edge.faces.set(jpeg('wen'), [...axis(0)]);
   await w.admin('POST', w.url(`/employees/${employeeId}/consent`), { version: '2026-01', reference: 'Form 9' });
   await w.admin('POST', w.url(`/employees/${employeeId}/enrollment`), { images: [jpeg('wen')] });
 
@@ -124,5 +128,23 @@ describe('edge to central', () => {
     const history = (await w.admin('GET', w.url(`/employees/${employeeId}/attendance`))).body.days.find((d: any) => d.date === w.date);
     expect(history).toMatchObject({ status: 'present', verification: 'verified' });
     expect(history.workSec).toBeGreaterThan(8.9 * 3600);
+  });
+
+  it('with capture on, a stranger walking in arrives with face pictures and fingerprints, put into a group', async () => {
+    await w.admin('PATCH', w.url(''), { settings: { captureUnknownFaces: true, unknownFaceShots: 5 } });
+    await new Promise((r) => setTimeout(r, 800)); // config reaches the real agent
+    stranger = true;
+    await walk(w.cameras.entry, Date.parse(w.at('10:00')));
+    await waitFor(async () => (await stored()).some((e) => e.identity === 'unknown'));
+    const unknownId = (await w.s.built.ctx.db.query("SELECT id FROM wf_events WHERE identity = 'unknown'")).rows[0].id;
+    await waitFor(async () => (await w.s.built.ctx.db.query('SELECT 1 FROM wf_face_samples WHERE event_id = $1', [unknownId])).rows.length > 0);
+    const res = await w.admin('GET', w.url(`/events/${unknownId}/faces/0`));
+    expect(res.status).toBe(200);
+    expect(res.raw.subarray(0, 2).toString('hex')).toBe('ffd8');
+    // Pictures belong only to the unidentified sighting (the employee walked before capture was on), and are grouped.
+    const samples = (await w.s.built.ctx.db.query('SELECT event_id, cluster_id, vector_enc FROM wf_face_samples')).rows;
+    expect([...new Set(samples.map((r) => r.event_id))]).toEqual([unknownId]);
+    expect(samples.every((r) => r.cluster_id && r.vector_enc)).toBe(true);
+    stranger = false;
   });
 });

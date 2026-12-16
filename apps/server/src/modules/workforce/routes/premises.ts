@@ -98,6 +98,7 @@ export async function workforcePremisesRoutes(app: FastifyInstance, ctx: AppCont
     }
     const { rows } = await db.query(
       `SELECT e.id, e.occurred_at, e.direction, e.boundary, e.source, e.person_type, e.identity, e.score, e.review, e.suppressed,
+              (SELECT count(*) FROM wf_face_samples f WHERE f.event_id = e.id AND f.org_id = e.org_id)::int AS faces,
               c.name AS camera_name, s.name AS site_name, emp.id AS employee_id, emp.full_name AS employee_name, v.id AS visit_id, v.full_name AS visitor_name
        FROM wf_events e JOIN sites s ON s.id = e.site_id LEFT JOIN cameras c ON c.id = e.camera_id
        LEFT JOIN wf_employees emp ON emp.id = e.employee_id LEFT JOIN wf_visits v ON v.id = e.visit_id
@@ -108,9 +109,27 @@ export async function workforcePremisesRoutes(app: FastifyInstance, ctx: AppCont
       events: rows.map((r) => ({
         id: r.id, at: iso(r.occurred_at), direction: r.direction, boundary: r.boundary, source: r.source, personType: r.person_type, identity: r.identity,
         score: r.score, review: r.review, suppressed: r.suppressed, cameraName: r.camera_name, siteName: r.site_name,
-        employeeId: r.employee_id, employeeName: r.employee_name, visitId: r.visit_id, visitorName: r.visitor_name,
+        employeeId: r.employee_id, employeeName: r.employee_name, visitId: r.visit_id, visitorName: r.visitor_name, faces: r.faces,
       })),
     };
+  });
+
+  /** Face crop of an unidentified person (opt-in capture). Every view is written to the audit log. */
+  app.get(`${base}/events/:id/faces/:seq`, auth, async (req, reply) => {
+    const access = await guard(ctx, req, 'events.review');
+    const id = idParam(req);
+    const { seq } = parse(z.looseObject({ seq: z.coerce.number().int().min(0).max(9) }), req.params);
+    const jpeg = await wf.faceLearning.faceImage(access, id, seq);
+    await log(ctx, req, access, 'face_snapshot_view', id, { seq });
+    return reply.header('Content-Type', 'image/jpeg').header('Cache-Control', 'private, no-store').header('X-Content-Type-Options', 'nosniff').send(jpeg);
+  });
+
+  app.delete(`${base}/events/:id/faces`, auth, async (req) => {
+    const access = await guard(ctx, req, 'events.review');
+    const id = idParam(req);
+    const deleted = await wf.faceLearning.deleteFaces(access, id);
+    await log(ctx, req, access, 'face_snapshot_delete', id, { deleted });
+    return { ok: true, deleted };
   });
 
   app.post(`${base}/events/:id/review`, auth, async (req) => {

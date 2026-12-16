@@ -4,7 +4,7 @@
  * decides attendance.
  */
 import { randomUUID } from 'node:crypto';
-import type { WorkforceCameraConfig, WorkforceCameraHealth, WorkforceConfig, WorkforceEvent, WorkforceStatus } from '@unoview/device-sdk';
+import type { WorkforceCameraConfig, WorkforceCameraHealth, WorkforceConfig, WorkforceEvent, WorkforceFaceShots, WorkforceStatus } from '@unoview/device-sdk';
 import { crossedLine, sideOfLine } from '../analytics/geometry.js';
 import { MotionGate } from '../analytics/motion.js';
 import type { InferenceScheduler } from '../analytics/scheduler.js';
@@ -13,6 +13,7 @@ import type { Frame, FrameSource, LogFn } from '../analytics/types.js';
 import type { DetectedFace, FaceEngine } from './face.js';
 import { IdentityVoter, TemplateIndex, type Identity } from './matcher.js';
 import { EMBEDDING_MODEL } from './models.js';
+import { faceShotJpeg, shotLandmarks } from './snapshot.js';
 
 /** Give up identifying a track after this many usable faces. */
 const MAX_FACE_ATTEMPTS = 8;
@@ -26,6 +27,8 @@ export interface WorkforceManagerOptions {
   openSource(camera: WorkforceCameraConfig): FrameSource;
   loadFaces(): Promise<FaceEngine>;
   emit(event: WorkforceEvent): void;
+  /** Face crops of an unidentified person, sent after their crossing event (only when capture is configured). */
+  emitFaces?(shots: WorkforceFaceShots): void;
   log: LogFn;
   /** How long a crossing waits for the person's face before it is reported. */
   settleMs?: number;
@@ -40,6 +43,8 @@ interface TrackState {
   seenReported: boolean;
   lastEmitted: Partial<Record<'in' | 'out' | 'seen', number>>;
   hits: number;
+  /** Best face crops so far with their fingerprints (opt-in capture only), best first. */
+  shots: { jpeg: Buffer; vector: Float32Array; landmarks: [number, number][]; score: number }[];
 }
 
 class CameraPipeline {
@@ -124,7 +129,7 @@ class CameraPipeline {
 
   private state(track: Track): TrackState {
     let st = this.states.get(track.id);
-    if (!st) this.states.set(track.id, (st = { side: 0, point: null, voter: null, pending: null, seenReported: false, lastEmitted: {}, hits: 0 }));
+    if (!st) this.states.set(track.id, (st = { side: 0, point: null, voter: null, pending: null, seenReported: false, lastEmitted: {}, hits: 0, shots: [] }));
     return st;
   }
 
@@ -162,7 +167,7 @@ class CameraPipeline {
     if (!face || this.facesBusy) return;
     const todo = tracks.filter((t) => {
       const v = this.states.get(t.id)?.voter;
-      return !v || (v.attempts < MAX_FACE_ATTEMPTS && v.result().identity !== 'matched');
+      return !v || (v.attempts < this.mgr.maxAttempts && v.result().identity !== 'matched');
     });
     if (!todo.length) return this.flush(Date.now());
     this.facesBusy = true;
@@ -184,13 +189,21 @@ class CameraPipeline {
           .sort((a, b) => centre(a) - centre(b))[0];
         if (!mine) continue;
         used.push(mine);
-        if (!engine.quality(frame, mine, face.cfg).ok) continue;
+        const q = engine.quality(frame, mine, face.cfg);
+        if (!q.ok) continue;
         const vector = await engine.embed(frame, mine);
         const st = this.states.get(track.id);
         if (!st) continue;
         st.voter ??= new IdentityVoter(face.index, face.cfg);
         st.voter.attempts++;
         st.voter.add(vector);
+        const capture = this.mgr.capture;
+        if (capture && this.cfg.mode !== 'monitoring') {
+          // Bigger and sharper first; sharpness is capped so a noisy picture does not beat a large face.
+          st.shots.push({ jpeg: faceShotJpeg(frame, mine.box), vector, landmarks: shotLandmarks(mine.box, mine.landmarks), score: q.facePx * Math.min(q.sharpness, 300) });
+          st.shots.sort((a, b) => b.score - a.score);
+          st.shots.length = Math.min(st.shots.length, capture.maxShots);
+        }
       }
     } catch (err) {
       this.fail(`face processing failed: ${(err as Error).message}`);
@@ -236,8 +249,9 @@ class CameraPipeline {
     if (last !== undefined && p.at - last < cooldown) return;
     st.lastEmitted[p.direction] = p.at;
     if (who.identity === 'matched' && !this.mgr.firstInCooldown(`${this.cfg.cameraId}|${who.employeeId}|${p.direction}`, p.at, cooldown)) return;
+    const eventId = randomUUID();
     this.mgr.opts.emit({
-      eventId: randomUUID(),
+      eventId,
       cameraId: this.cfg.cameraId,
       at: new Date(p.at).toISOString(),
       direction: p.direction,
@@ -247,6 +261,25 @@ class CameraPipeline {
       ...(who.score !== undefined && { score: who.score }),
       personScore: Math.round(p.personScore * 100) / 100,
     });
+    const capture = this.mgr.capture;
+    const keep = !capture ? 0 : who.identity === 'matched' ? (capture.matchedShots ?? 0) : who.identity === 'unknown' || who.identity === 'uncertain' ? capture.maxShots : 0;
+    const shots = st.shots.slice(0, keep);
+    st.shots = [];
+    if (shots.length) {
+      this.mgr.opts.emitFaces?.({
+        eventId,
+        cameraId: this.cfg.cameraId,
+        at: new Date(p.at).toISOString(),
+        images: shots.map((x) => x.jpeg.toString('base64')),
+        vectors: shots.map((x) => Buffer.from(x.vector.buffer, x.vector.byteOffset, x.vector.byteLength).toString('base64')),
+        quality: shots.map((x) => Math.round(x.score)),
+        landmarks: shots.map((x) => x.landmarks),
+        identity: who.identity,
+        ...(who.employeeId && { employeeId: who.employeeId }),
+        ...(who.score !== undefined && { score: who.score }),
+        model: EMBEDDING_MODEL,
+      });
+    }
   }
 }
 
@@ -258,6 +291,8 @@ export class WorkforceManager {
   private readonly tick: NodeJS.Timeout;
   face: { cfg: NonNullable<WorkforceConfig['face']>; index: TemplateIndex } | null = null;
   faceReason: string | null = null;
+  /** Opt-in face crops of unidentified people; only ever set together with `face`. */
+  capture: { maxShots: number; matchedShots?: number } | null = null;
   private closed = false;
 
   constructor(readonly opts: WorkforceManagerOptions) {
@@ -279,6 +314,11 @@ export class WorkforceManager {
     ));
   }
 
+  /** Usable faces looked at per track before giving up; capture needs enough of them to pick the best shots. */
+  get maxAttempts(): number {
+    return this.capture ? Math.max(MAX_FACE_ATTEMPTS, this.capture.maxShots + 4) : MAX_FACE_ATTEMPTS;
+  }
+
   firstInCooldown(key: string, at: number, cooldownMs: number): boolean {
     const last = this.recent.get(key);
     if (last !== undefined && Math.abs(at - last) < cooldownMs) return false;
@@ -291,11 +331,15 @@ export class WorkforceManager {
     if (this.closed) return { enabled: false, reason: 'workforce stopped', cameras: 0, faceReason: null, templates: 0 };
     const face = config.face;
     this.face = null;
-    if (face && face.templates.length) {
+    this.capture = null;
+    // Face work runs when there is someone to recognise, or when unidentified faces are to be captured.
+    const known = face ? [...face.templates, ...(face.samples ?? [])] : [];
+    if (face && (known.length || config.capture)) {
       if (face.model !== EMBEDDING_MODEL) this.faceReason = `central expects face model ${face.model}; update this agent`;
       else {
         this.faceReason = null;
-        this.face = { cfg: face, index: new TemplateIndex(face.templates) };
+        this.face = { cfg: face, index: new TemplateIndex(known) };
+        this.capture = config.capture ?? null;
         this.engineLoad = this.loaded ? Promise.resolve(this.loaded) : null;
         void this.engine();
       }
@@ -337,6 +381,7 @@ export class WorkforceManager {
   /** Forget all biometric data (long disconnection: consent changes can no longer reach this machine). */
   dropTemplates(): void {
     this.face = null;
+    this.capture = null;
   }
 
   async close(): Promise<void> {
@@ -345,6 +390,7 @@ export class WorkforceManager {
     for (const p of this.pipelines.values()) p.stop();
     this.pipelines.clear();
     this.face = null;
+    this.capture = null;
     await (await this.engineLoad)?.close?.();
   }
 }

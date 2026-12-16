@@ -42,6 +42,7 @@ import type { Mailer } from './modules/workforce/mailer.js';
 import { workforceAdminRoutes } from './modules/workforce/routes/admin.js';
 import { workforcePeopleRoutes } from './modules/workforce/routes/people.js';
 import { workforcePremisesRoutes } from './modules/workforce/routes/premises.js';
+import { workforceFaceRoutes } from './modules/workforce/routes/faces.js';
 
 export interface BuildOptions {
   db?: Db;
@@ -197,6 +198,7 @@ export async function buildApp(config: AppConfig, opts: BuildOptions = {}): Prom
       void workforce.config.push(siteId);
     },
     onLogs: (siteId, lines) => void edgeLogs.ingest(siteId, lines).catch((err) => app.log.warn({ err: (err as Error).message }, 'edge logs not stored')),
+    onWorkforceFaces: (siteId, shots) => void workforce.faceLearning.ingest(siteId, shots).catch((err) => app.log.warn({ err: (err as Error).message }, 'face snapshots not stored')),
     onWorkforceEvents: (siteId, batch) => workforce.ingest.ingest(siteId, batch),
     onWorkforceHealth: (siteId, health) => void workforce.ingest.health(siteId, health).catch((err) => app.log.warn({ err: (err as Error).message }, 'workforce health not stored')),
   });
@@ -295,6 +297,7 @@ export async function buildApp(config: AppConfig, opts: BuildOptions = {}): Prom
   await workforceAdminRoutes(app, ctx);
   await workforcePeopleRoutes(app, ctx);
   await workforcePremisesRoutes(app, ctx);
+  await workforceFaceRoutes(app, ctx);
   await systemRoutes(app, ctx, proxy);
 
   // Production: serve the built SPA from the same origin.

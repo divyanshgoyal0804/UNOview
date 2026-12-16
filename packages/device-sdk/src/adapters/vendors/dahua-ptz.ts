@@ -184,7 +184,43 @@ function presetNumber(token: string): number {
   return n;
 }
 
-/** Best-effort PTZ detection for one channel via `getCurrentProtocolCaps`. Unverified on hardware. */
+/**
+ * Model names of PTZ / speed-dome units: Dahua `SD…`/`PTZ…`, CP Plus `UNP-…`/`…-SD`.
+ * Fixed domes/bullets (e.g. CP-UNC-DA21PL3C-Y) don't match.
+ */
+export function isPtzModel(model: string): boolean {
+  return /(^|[-_\s])(SD\d|PTZ|UNP-|SpeedDome)|(^|-)SD($|-)/i.test(model);
+}
+
+/**
+ * NVR only: the model of the IP camera on each channel, from the `RemoteDevice` config
+ * (`System_CONFIG_NETCAMERA_INFO_<n>` is channel n+1). Empty map on cameras/DVRs or on error.
+ */
+export async function dahuaRemoteModels(http: DeviceHttpClient): Promise<Map<number, string>> {
+  const out = new Map<number, string>();
+  try {
+    const res = await http.get('/cgi-bin/configManager.cgi?action=getConfig&name=RemoteDevice');
+    if (res.status !== 200 || /^Error/i.test(res.body.trim())) return out;
+    const disabled = new Set<number>();
+    for (const [k, v] of parseKeyValueLines(res.body)) {
+      const m = /NETCAMERA_INFO_(\d+)\.(DeviceType|Enable)$/.exec(k);
+      if (!m) continue;
+      const ch = Number(m[1]) + 1;
+      if (m[2] === 'Enable' && /^false$/i.test(v)) disabled.add(ch);
+      if (m[2] === 'DeviceType' && v.trim()) out.set(ch, v.trim());
+    }
+    for (const ch of disabled) out.delete(ch);
+  } catch (err) {
+    if (err instanceof DeviceError && err.code === 'AUTH_FAILED') throw err;
+  }
+  return out;
+}
+
+/**
+ * Best-effort PTZ detection for one channel via `getCurrentProtocolCaps`.
+ * On an NVR this describes the NVR's PTZ protocol, not the camera, and is `true` for every
+ * channel — so callers prefer the remote camera model when the NVR reports one.
+ */
 export async function dahuaChannelHasPtz(http: DeviceHttpClient, channel: number): Promise<boolean> {
   try {
     const res = await http.get(`/cgi-bin/ptz.cgi?action=getCurrentProtocolCaps&channel=${channel}`);

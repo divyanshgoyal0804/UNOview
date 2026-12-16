@@ -54,10 +54,11 @@ export class BiometricService {
 
   async status(orgId: string, employeeId: string) {
     await this.employee(orgId, employeeId);
-    const [consents, template, org] = await Promise.all([
+    const [consents, template, org, camera] = await Promise.all([
       this.deps.db.query('SELECT version, method, reference, granted_at, withdrawn_at FROM wf_consents WHERE employee_id = $1 ORDER BY granted_at DESC LIMIT 20', [employeeId]),
       this.deps.db.query('SELECT model, samples, updated_at FROM wf_face_templates WHERE employee_id = $1', [employeeId]),
       loadOrg(this.deps.db, orgId),
+      this.deps.db.query("SELECT count(*)::int AS n FROM wf_face_samples WHERE employee_id = $1 AND status = 'confirmed'", [employeeId]),
     ]);
     const active = consents.rows.find((c) => !c.withdrawn_at);
     const t = template.rows[0];
@@ -70,6 +71,8 @@ export class BiometricService {
       enrolled: Boolean(t),
       enrolledAt: t?.updated_at.toISOString() ?? null,
       samples: t?.samples ?? 0,
+      /** Confirmed camera pictures this person is also recognised by. */
+      cameraSamples: camera.rows[0].n as number,
     };
   }
 
@@ -97,6 +100,7 @@ export class BiometricService {
       await client.query('BEGIN');
       await client.query('UPDATE wf_consents SET withdrawn_at = now(), withdrawn_by = $2 WHERE employee_id = $1 AND withdrawn_at IS NULL', [employeeId, userId]);
       await client.query('DELETE FROM wf_face_templates WHERE employee_id = $1', [employeeId]);
+      await client.query('DELETE FROM wf_face_samples WHERE employee_id = $1', [employeeId]);
       await client.query("UPDATE wf_employees SET attendance_method = 'manual', updated_at = now() WHERE id = $1", [employeeId]);
       await client.query('COMMIT');
     } catch (err) {
@@ -112,6 +116,7 @@ export class BiometricService {
   async deleteTemplate(orgId: string, employeeId: string, userId: string, ip?: string): Promise<void> {
     await this.employee(orgId, employeeId);
     await this.deps.db.query('DELETE FROM wf_face_templates WHERE employee_id = $1', [employeeId]);
+    await this.deps.db.query('DELETE FROM wf_face_samples WHERE employee_id = $1', [employeeId]);
     await this.deps.db.query("UPDATE wf_employees SET attendance_method = 'manual', updated_at = now() WHERE id = $1", [employeeId]);
     await audit(this.deps.db, { userId, action: 'wf.template_deleted', target: employeeId, ip });
     await this.deps.config.scheduleOrg(orgId);

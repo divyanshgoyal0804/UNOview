@@ -47,10 +47,10 @@ export const workforceHealthSchema = z.object({
 });
 
 /** Observations older than this are refused (an edge clock far off, or a very stale queue). */
-const MAX_AGE_MS = 7 * 86_400_000;
-const MAX_SKEW_MS = 5 * 60_000;
+export const MAX_AGE_MS = 7 * 86_400_000;
+export const MAX_SKEW_MS = 5 * 60_000;
 
-interface CameraRow {
+export interface CameraRow {
   camera_id: string;
   name: string;
   org_id: string;
@@ -90,7 +90,8 @@ export class IngestService {
     return next;
   }
 
-  private async cameras(siteId: string): Promise<Map<string, CameraRow>> {
+  /** Workforce cameras of a site that belong to the organisation of the site's branch. */
+  async cameras(siteId: string): Promise<Map<string, CameraRow>> {
     const { rows } = await this.deps.db.query<CameraRow>(
       `SELECT c.camera_id, cam.name, c.org_id, s.wf_branch_id AS branch_id, c.boundary, c.mode, c.location_id, c.from_location_id,
               COALESCE(l.restricted, false) AS restricted, l.name AS location_name
