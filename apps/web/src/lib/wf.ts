@@ -27,6 +27,8 @@ export interface WfSettings {
   faceRecognition: boolean;
   captureUnknownFaces: boolean;
   unknownFaceShots: number;
+  appearanceLinking: boolean;
+  appearanceThreshold: number;
   consentVersion: string;
   consentText: string;
   acceptThreshold: number;
@@ -450,7 +452,7 @@ export function zonedIso(date: string, hm: string, timeZone: string): string {
   return new Date(wall - offset(wall - offset(wall))).toISOString();
 }
 
-export const words = (s: string) => s.replace(/_/g, ' ');
+export const words = (s: string) => (s === 'appearance' ? 'matched by clothing' : s.replace(/_/g, ' '));
 
 export function fileToBase64(file: Blob): Promise<string> {
   return new Promise((resolve, reject) => {

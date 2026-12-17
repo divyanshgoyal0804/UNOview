@@ -165,6 +165,16 @@ Each site shows **Live / Partly live / Not live / Manual only** with the last up
   * Switching the setting off stops new pictures at once; stored ones stay until deleted or expired. This
     photographs everyone who crosses, **including employees who declined face recognition**: say so on the
     entrance notice, and get advice before using it.
+* **Recognise by clothing within a day (on by default, only effective while recognition is on):** Settings →
+  Privacy → "Recognise by clothing within a day" (`appearanceLinking`, `appearanceThreshold`, default 0.9,
+  range 0.7–0.99). With every crossing the edge sends a coarse clothing-colour signature (56 numbers, not a
+  face template). When an entry or exit had no usable face (identity *no face* or *unknown*), central
+  compares it with face-recognised sightings of employees on any camera of the same branch within 6 hours.
+  If exactly one employee is similar enough (and clearly better than the runner-up, margin 0.03), the
+  crossing is attributed to them: it counts for attendance, but is marked *matched by clothing* and stays
+  **pending verification** until someone confirms it in Review. Limits: same day only; clothing colours
+  only, so people in similar or uniform clothes will not be linked (ambiguous matches are left alone);
+  a wrong link is possible, which is why it is never silent. Rejecting it releases the crossing.
 * Templates: AES-256-GCM at rest, never returned by any API, sent to the site's edge over the
   authenticated socket, held in memory only, dropped after 24 h without contact.
 * Central re-checks consent on every event and strips the identity otherwise.

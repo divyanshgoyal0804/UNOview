@@ -91,6 +91,11 @@ export interface WorkforceFaceShots {
   score?: number;
   /** Embedding model that produced `vectors`. */
   model?: string;
+  /**
+   * true = a face seen outside any line crossing (any workforce camera, including monitoring ones); `eventId` is a
+   * fresh UUID that no `workforce` event uses.
+   */
+  sighting?: boolean;
 }
 
 export interface WorkforceStatus {
@@ -105,6 +110,10 @@ export interface WorkforceStatus {
 export type IdentityStatus = 'matched' | 'uncertain' | 'unknown' | 'no_face' | 'not_evaluated';
 
 /** One structured observation from the edge. Contains no images and no embeddings (face crops travel separately, opt-in). */
+/** Appearance signature: HSV colour histograms of upper and lower body (see apps/edge-agent/src/workforce/appearance.ts). */
+export const APPEARANCE_MODEL = 'hsv-v1';
+export const APPEARANCE_DIM = 56;
+
 export interface WorkforceEvent {
   /** UUID chosen by the edge: the idempotency key. */
   eventId: string;
@@ -120,6 +129,11 @@ export interface WorkforceEvent {
   /** Cosine similarity of the best candidate (not a probability). */
   score?: number;
   personScore: number;
+  /**
+   * Clothing/appearance signature of the person (APPEARANCE_MODEL): base64 little-endian Float32, L2-normalised,
+   * APPEARANCE_DIM values. Lets central link a faceless entry to the same person recognised by face elsewhere that day.
+   */
+  appearance?: string;
 }
 
 export interface WorkforceCameraHealth {

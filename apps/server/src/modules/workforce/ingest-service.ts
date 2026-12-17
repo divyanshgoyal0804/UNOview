@@ -3,6 +3,7 @@
  * employee's consent, suppresses duplicates, recomputes attendance and raises alerts. Idempotent by event id.
  */
 import type { WorkforceEvent, WorkforceHealth } from '@unoview/device-sdk';
+import { AppearanceLinker, validAppearance } from './appearance-linker.js';
 import type { FastifyBaseLogger } from 'fastify';
 import { z } from 'zod';
 import type { Db } from '../../db/db.js';
@@ -26,6 +27,7 @@ export const workforceEventSchema = z.object({
   employeeId: z.guid().optional(),
   score: z.number().min(-1).max(1).optional(),
   personScore: z.number().min(0).max(1),
+  appearance: z.string().max(1000).optional(),
 });
 
 export const workforceHealthSchema = z.object({
@@ -67,6 +69,8 @@ export class IngestService {
   /** One batch per site at a time, so duplicate checks see earlier inserts. */
   private readonly chains = new Map<string, Promise<unknown>>();
 
+  private readonly linker: AppearanceLinker;
+
   constructor(
     private readonly deps: {
       db: Db;
@@ -77,7 +81,9 @@ export class IngestService {
       log: FastifyBaseLogger;
       now: () => Date;
     },
-  ) {}
+  ) {
+    this.linker = new AppearanceLinker(deps.db, deps.attendance, deps.log);
+  }
 
   /**
    * Returns the ids the edge may drop: stored ones and permanently invalid ones. An id that is missing from the
@@ -111,6 +117,7 @@ export class IngestService {
     const orgs = new Map<string, OrgInfo>();
     const touched = new Map<string, { orgId: string; date: string; employeeId: string }>();
     const alerts: (() => Promise<unknown>)[] = [];
+    const stored: { id: string; orgId: string; branchId: string }[] = [];
     let orgForOccupancy: { orgId: string; branchId: string } | null = null;
 
     for (const item of raw) {
@@ -163,17 +170,18 @@ export class IngestService {
 
         const inserted = await db.query(
           `INSERT INTO wf_events (id, org_id, branch_id, site_id, camera_id, boundary, location_id, from_location_id, direction, occurred_at, source, person_type,
-             employee_id, identity, score, person_score, track_id, review, suppressed)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'camera',$11,$12,$13,$14,$15,$16,$17,$18) ON CONFLICT (id) DO NOTHING`,
+             employee_id, identity, score, person_score, track_id, review, suppressed, appearance)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'camera',$11,$12,$13,$14,$15,$16,$17,$18,$19) ON CONFLICT (id) DO NOTHING`,
           [ev.eventId, camera.org_id, camera.branch_id, siteId, ev.cameraId, camera.boundary, camera.location_id, camera.from_location_id, direction, at,
             employeeId && identity === 'matched' ? 'employee' : 'unknown', employeeId, identity, ev.score ?? null, ev.personScore, ev.trackId,
-            identity === 'uncertain' && employeeId ? 'pending' : 'none', duplicate],
+            identity === 'uncertain' && employeeId ? 'pending' : 'none', duplicate, validAppearance(ev.appearance)],
         );
         if (employeeId) {
           const date = await this.deps.attendance.workDate(employeeId, at, branch.timezone);
           touched.set(`${employeeId}|${date}`, { orgId: camera.org_id, date, employeeId });
         }
         ack.push(ev.eventId);
+        if (inserted.rowCount && !duplicate && validAppearance(ev.appearance)) stored.push({ id: ev.eventId, orgId: camera.org_id, branchId: camera.branch_id });
         if (!inserted.rowCount || duplicate) continue;
 
         const base = { orgId: camera.org_id, branchId: camera.branch_id };
@@ -203,6 +211,13 @@ export class IngestService {
           void this.deps.notify.notify({ orgId: camera.org_id, branchId: camera.branch_id, type: 'processingFailure', severity: 'critical', title: 'Attendance processing failure', body: 'An observation from the edge could not be stored; it will be retried.', dedupeKey: `ingest:${siteId}:${Math.floor(this.deps.now().getTime() / 3600_000)}` });
         }
       }
+    }
+
+    // Faceless crossings may now be attributable to people recognised in this batch (or the reverse).
+    try {
+      for (const t of await this.linker.link(stored, orgs)) touched.set(`${t.employeeId}|${t.date}`, t);
+    } catch (err) {
+      this.deps.log.warn({ err: (err as Error).message }, 'appearance linking failed');
     }
 
     // One recomputation per organisation and date, however many people arrived in the batch.

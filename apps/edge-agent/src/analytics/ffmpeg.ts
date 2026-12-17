@@ -17,7 +17,7 @@ export function checkFfmpeg(path: string): string | null {
 
 export const clampFps = (fps: number): number => Math.min(5, Math.max(1, Number.isFinite(fps) ? fps : 2));
 
-/** Arguments for one camera: RTSP over TCP, scaled to 640 px wide keeping aspect, `fps` frames/s, raw rgb24 on stdout. */
+/** Arguments for one camera: RTSP over TCP, `fps` frames/s, then scaled to 640 px (or `width`) wide keeping aspect, raw rgb24 on stdout. */
 export function ffmpegArgs(input: string, fps: number, width?: number): string[] {
   const rtsp = /^rtsp:\/\//i.test(input);
   return [
@@ -32,8 +32,9 @@ export function ffmpegArgs(input: string, fps: number, width?: number): string[]
     '-sn',
     '-dn',
     '-vf',
-    // A wider frame is never upscaled from a small stream.
-    width ? `scale='min(${width},iw)':-2` : `scale=${FRAME_WIDTH}:-2`,
+    // Drop to the target rate first, then scale only the frames we keep (scaling every frame of a 25 fps stream
+    // and discarding most of them costs ~2.6x the CPU). A wider frame is never upscaled from a small stream.
+    `fps=${clampFps(fps)},` + (width ? `scale='min(${width},iw)':-2` : `scale=${FRAME_WIDTH}:-2`),
     '-r',
     String(clampFps(fps)),
     '-f',

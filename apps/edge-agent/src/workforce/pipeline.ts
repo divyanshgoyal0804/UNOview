@@ -10,6 +10,7 @@ import { MotionGate } from '../analytics/motion.js';
 import type { InferenceScheduler } from '../analytics/scheduler.js';
 import { IouTracker, type Track } from '../analytics/tracker.js';
 import type { Frame, FrameSource, LogFn } from '../analytics/types.js';
+import { SignatureAccumulator, appearanceSignature, encodeSignature } from './appearance.js';
 import type { DetectedFace, FaceEngine } from './face.js';
 import { IdentityVoter, TemplateIndex, type Identity } from './matcher.js';
 import { EMBEDDING_MODEL } from './models.js';
@@ -19,6 +20,12 @@ import { faceShotJpeg, shotLandmarks } from './snapshot.js';
 const MAX_FACE_ATTEMPTS = 8;
 /** Minimum distance from the line (fraction of the picture) before a side counts: stops jitter on the line. */
 const LINE_DEADBAND = 0.012;
+/** Clothing signatures averaged per track. */
+const APPEARANCE_FRAMES = 8;
+/** A matched person is reported as a sighting at most this often per camera. */
+const SIGHTING_COOLDOWN_MS = 30 * 60_000;
+/** Frames to wait after a match before sending a sighting, giving a crossing the chance to take the pictures. */
+const SIGHTING_HOLD_HITS = 3;
 const BACKOFF_MIN_MS = 2000;
 const BACKOFF_MAX_MS = 60_000;
 
@@ -44,7 +51,12 @@ interface TrackState {
   lastEmitted: Partial<Record<'in' | 'out' | 'seen', number>>;
   hits: number;
   /** Best face crops so far with their fingerprints (opt-in capture only), best first. */
-  shots: { jpeg: Buffer; vector: Float32Array; landmarks: [number, number][]; score: number }[];
+  shots: { jpeg: Buffer; vector: Float32Array; landmarks: [number, number][]; score: number; at: number }[];
+  appearance: SignatureAccumulator;
+  /** Shots were sent (with a crossing or as a sighting); nothing more to send for this track. */
+  sightingDone: boolean;
+  /** `hits` when the person was first positively identified. */
+  matchedAtHit: number | null;
 }
 
 class CameraPipeline {
@@ -57,6 +69,8 @@ class CameraPipeline {
   private readonly states = new Map<number, TrackState>();
   private facesBusy = false;
   readonly health: Omit<WorkforceCameraHealth, 'cameraId' | 'avgInferenceMs'> & { totalMs: number } = { lastFrameAt: null, framesAnalysed: 0, totalMs: 0, errors: 0 };
+  /** Since last taken: face searches with no face found, faces refused (by reason), faces used. For diagnosis. */
+  faceStats = { noFace: 0, used: 0, rejected: {} as Record<string, number> };
 
   constructor(
     public cfg: WorkforceCameraConfig,
@@ -129,13 +143,15 @@ class CameraPipeline {
 
   private state(track: Track): TrackState {
     let st = this.states.get(track.id);
-    if (!st) this.states.set(track.id, (st = { side: 0, point: null, voter: null, pending: null, seenReported: false, lastEmitted: {}, hits: 0, shots: [] }));
+    if (!st) this.states.set(track.id, (st = { side: 0, point: null, voter: null, pending: null, seenReported: false, lastEmitted: {}, hits: 0, shots: [], appearance: new SignatureAccumulator(), sightingDone: false, matchedAtHit: null }));
     return st;
   }
 
   private observe(track: Track, frame: Frame): void {
     const st = this.state(track);
     st.hits++;
+    this.maybeSighting(st);
+    if (st.appearance.count < APPEARANCE_FRAMES) st.appearance.add(appearanceSignature(frame, track.box));
     const point: [number, number] = [track.point[0] / frame.width, track.point[1] / frame.height];
     const now = Date.now();
     const settle = this.mgr.opts.settleMs ?? 3000;
@@ -187,10 +203,17 @@ class CameraPipeline {
           .filter((f) => (f.box.x1 + f.box.x2) / 2 >= x1 && (f.box.x1 + f.box.x2) / 2 <= x2)
           .filter((f) => !used.some((u) => Math.abs(u.box.x1 - f.box.x1) < 4 && Math.abs(u.box.y1 - f.box.y1) < 4))
           .sort((a, b) => centre(a) - centre(b))[0];
-        if (!mine) continue;
+        if (!mine) {
+          this.faceStats.noFace++;
+          continue;
+        }
         used.push(mine);
         const q = engine.quality(frame, mine, face.cfg);
-        if (!q.ok) continue;
+        if (!q.ok) {
+          this.faceStats.rejected[q.reason] = (this.faceStats.rejected[q.reason] ?? 0) + 1;
+          continue;
+        }
+        this.faceStats.used++;
         const vector = await engine.embed(frame, mine);
         const st = this.states.get(track.id);
         if (!st) continue;
@@ -198,12 +221,14 @@ class CameraPipeline {
         st.voter.attempts++;
         st.voter.add(vector);
         const capture = this.mgr.capture;
-        if (capture && this.cfg.mode !== 'monitoring') {
+        if (capture) {
           // Bigger and sharper first; sharpness is capped so a noisy picture does not beat a large face.
-          st.shots.push({ jpeg: faceShotJpeg(frame, mine.box), vector, landmarks: shotLandmarks(mine.box, mine.landmarks), score: q.facePx * Math.min(q.sharpness, 300) });
+          st.shots.push({ jpeg: faceShotJpeg(frame, mine.box), vector, landmarks: shotLandmarks(mine.box, mine.landmarks), score: q.facePx * Math.min(q.sharpness, 300), at: frame.at });
           st.shots.sort((a, b) => b.score - a.score);
           st.shots.length = Math.min(st.shots.length, capture.maxShots);
         }
+        if (st.matchedAtHit === null && st.voter.result().identity === 'matched') st.matchedAtHit = st.hits;
+        this.maybeSighting(st);
       }
     } catch (err) {
       this.fail(`face processing failed: ${(err as Error).message}`);
@@ -227,6 +252,7 @@ class CameraPipeline {
     for (const [id, st] of this.states) {
       if (alive.has(id)) continue;
       if (st.pending) this.send(id, st);
+      this.sighting(st);
       this.states.delete(id);
     }
     this.flush(this.mgr.face ? Date.now() : at);
@@ -235,7 +261,7 @@ class CameraPipeline {
   private send(trackId: number, st: TrackState): void {
     const p = st.pending!;
     st.pending = null;
-    const who: Identity = !this.mgr.face || this.mgr.faceReason ? { identity: 'not_evaluated' } : (st.voter?.result() ?? { identity: 'no_face' });
+    const who: Identity = this.identity(st);
     if (p.direction === 'seen') {
       // Monitoring cameras only report enrolled people who were positively identified.
       st.seenReported = true;
@@ -244,6 +270,7 @@ class CameraPipeline {
         return;
       }
     }
+    st.sightingDone = true;
     const cooldown = (p.direction === 'seen' ? Math.max(300, this.cfg.cooldownSec) : this.cfg.cooldownSec) * 1000;
     const last = st.lastEmitted[p.direction];
     if (last !== undefined && p.at - last < cooldown) return;
@@ -260,26 +287,68 @@ class CameraPipeline {
       ...(who.employeeId && { employeeId: who.employeeId }),
       ...(who.score !== undefined && { score: who.score }),
       personScore: Math.round(p.personScore * 100) / 100,
+      ...this.appearanceOf(st),
     });
+    this.emitShots(st, eventId, p.at, who, false);
+  }
+
+  private identity(st: TrackState): Identity {
+    return !this.mgr.face || this.mgr.faceReason ? { identity: 'not_evaluated' } : (st.voter?.result() ?? { identity: 'no_face' });
+  }
+
+  private appearanceOf(st: TrackState): { appearance?: string } {
+    const sig = st.appearance.result();
+    return sig ? { appearance: encodeSignature(sig) } : {};
+  }
+
+  /** Send the collected pictures (with a crossing, or as a sighting) and clear them. */
+  private emitShots(st: TrackState, eventId: string, at: number, who: Identity, sighting: boolean): void {
     const capture = this.mgr.capture;
     const keep = !capture ? 0 : who.identity === 'matched' ? (capture.matchedShots ?? 0) : who.identity === 'unknown' || who.identity === 'uncertain' ? capture.maxShots : 0;
     const shots = st.shots.slice(0, keep);
     st.shots = [];
-    if (shots.length) {
-      this.mgr.opts.emitFaces?.({
-        eventId,
-        cameraId: this.cfg.cameraId,
-        at: new Date(p.at).toISOString(),
-        images: shots.map((x) => x.jpeg.toString('base64')),
-        vectors: shots.map((x) => Buffer.from(x.vector.buffer, x.vector.byteOffset, x.vector.byteLength).toString('base64')),
-        quality: shots.map((x) => Math.round(x.score)),
-        landmarks: shots.map((x) => x.landmarks),
-        identity: who.identity,
-        ...(who.employeeId && { employeeId: who.employeeId }),
-        ...(who.score !== undefined && { score: who.score }),
-        model: EMBEDDING_MODEL,
-      });
+    if (!shots.length) return;
+    this.mgr.opts.emitFaces?.({
+      eventId,
+      cameraId: this.cfg.cameraId,
+      at: new Date(at).toISOString(),
+      images: shots.map((x) => x.jpeg.toString('base64')),
+      vectors: shots.map((x) => Buffer.from(x.vector.buffer, x.vector.byteOffset, x.vector.byteLength).toString('base64')),
+      quality: shots.map((x) => Math.round(x.score)),
+      landmarks: shots.map((x) => x.landmarks),
+      identity: who.identity,
+      ...(who.employeeId && { employeeId: who.employeeId }),
+      ...(who.score !== undefined && { score: who.score }),
+      model: EMBEDDING_MODEL,
+      ...(sighting && { sighting: true }),
+    });
+  }
+
+  /**
+   * Identity settled: matched (after a few more frames, so a person about to cross a line has their pictures
+   * attached to the crossing instead) or the face attempts are used up.
+   */
+  private maybeSighting(st: TrackState): void {
+    if (st.sightingDone || !st.shots.length) return;
+    const matched = st.matchedAtHit !== null && st.hits >= st.matchedAtHit + SIGHTING_HOLD_HITS;
+    if (matched || (st.voter && st.voter.attempts >= this.mgr.maxAttempts)) this.sighting(st);
+  }
+
+  /** Pictures of someone whose identity is settled but who never crossed a line: sent once as a sighting. */
+  private sighting(st: TrackState): void {
+    if (st.sightingDone || !st.shots.length || !this.mgr.capture) return;
+    const who = this.identity(st);
+    // A pending crossing carries the pictures itself (a monitoring sighting of a stranger never does).
+    if (st.pending && (st.pending.direction !== 'seen' || who.identity === 'matched')) return;
+    st.sightingDone = true;
+    if (who.identity === 'matched') {
+      const at = st.shots[0]!.at;
+      if (!this.mgr.firstInCooldown(`sighting|${this.cfg.cameraId}|${who.employeeId}`, at, SIGHTING_COOLDOWN_MS)) {
+        st.shots = [];
+        return;
+      }
     }
+    this.emitShots(st, randomUUID(), st.shots[0]!.at, who, true);
   }
 }
 
@@ -289,6 +358,7 @@ export class WorkforceManager {
   private engineLoad: Promise<FaceEngine | null> | null = null;
   private loaded: FaceEngine | null = null;
   private readonly tick: NodeJS.Timeout;
+  private readonly statsTimer: NodeJS.Timeout;
   face: { cfg: NonNullable<WorkforceConfig['face']>; index: TemplateIndex } | null = null;
   faceReason: string | null = null;
   /** Opt-in face crops of unidentified people; only ever set together with `face`. */
@@ -301,6 +371,12 @@ export class WorkforceManager {
       for (const p of this.pipelines.values()) p.flush(Date.now());
     }, 100);
     this.tick.unref();
+    // Once a minute, say why faces were or were not usable, so a camera that never recognises anyone can be diagnosed
+    // from the web interface (Edge logs).
+    this.statsTimer = setInterval(() => {
+      for (const s of this.takeFaceStats()) this.opts.log('info', 'workforce face check (last minute)', s);
+    }, 60_000);
+    this.statsTimer.unref();
   }
 
   engine(): Promise<FaceEngine | null> {
@@ -371,6 +447,17 @@ export class WorkforceManager {
     return { enabled: true, cameras: this.pipelines.size, faceReason: this.faceReason, templates: this.face?.index.size ?? 0 };
   }
 
+  /** Face-quality counters per camera since the last call (cameras with nothing to report are left out); resets them. */
+  takeFaceStats(): { cameraId: string; noFace: number; used: number; rejected: Record<string, number> }[] {
+    const out = [];
+    for (const p of this.pipelines.values()) {
+      const s = p.faceStats;
+      if (s.noFace || s.used || Object.keys(s.rejected).length) out.push({ cameraId: p.cfg.cameraId, ...s });
+      p.faceStats = { noFace: 0, used: 0, rejected: {} };
+    }
+    return out;
+  }
+
   health(): WorkforceCameraHealth[] {
     return [...this.pipelines.values()].map((p) => {
       const { totalMs, ...h } = p.health;
@@ -387,6 +474,7 @@ export class WorkforceManager {
   async close(): Promise<void> {
     this.closed = true;
     clearInterval(this.tick);
+    clearInterval(this.statsTimer);
     for (const p of this.pipelines.values()) p.stop();
     this.pipelines.clear();
     this.face = null;

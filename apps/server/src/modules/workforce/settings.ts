@@ -24,6 +24,8 @@ export const settingsPatchSchema = z
     faceRecognition: z.boolean(),
     captureUnknownFaces: z.boolean(),
     unknownFaceShots: z.number().int().min(5).max(10),
+    appearanceLinking: z.boolean(),
+    appearanceThreshold: z.number().min(0.7).max(0.99),
     consentVersion: z.string().trim().min(1).max(32),
     consentText: z.string().trim().min(20).max(5000),
     acceptThreshold: z.number().min(0.3).max(0.9),
@@ -54,6 +56,9 @@ export const DEFAULT_SETTINGS = {
   /** Opt-in, needs faceRecognition: keep face crops of people who are not identified, for review. */
   captureUnknownFaces: false,
   unknownFaceShots: 6,
+  /** Needs faceRecognition: attribute faceless crossings to people recognised by face the same day with matching clothing. */
+  appearanceLinking: true,
+  appearanceThreshold: 0.9,
   consentVersion: '2026-01',
   consentText:
     'I agree that my employer may create a numerical face template from photographs of me and use it, on equipment at the workplace, to record my entry and exit for attendance. The photographs used for enrollment are not kept. I can decline or withdraw at any time without penalty and use manual attendance instead; withdrawal deletes the template.',

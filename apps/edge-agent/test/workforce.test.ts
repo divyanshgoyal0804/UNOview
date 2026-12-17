@@ -439,12 +439,69 @@ describe('workforce pipeline', () => {
     expect(r2.shots).toEqual([]);
   });
 
+  it('crossing events carry a unit-norm 56-value appearance signature', async () => {
+    const r = start({ cameras: [cam()], face: withFaces });
+    await walk([{ x: 200, value: 200, from: 170, to: 330 }]);
+    await until(() => r.events.length === 1);
+    const buf = Buffer.from(r.events[0]!.appearance!, 'base64');
+    const f = new Float32Array(buf.buffer, buf.byteOffset, buf.byteLength / 4);
+    expect(f).toHaveLength(56);
+    expect(Math.hypot(...f)).toBeCloseTo(1, 4);
+  });
+
+  it('sends a sighting of a stranger who only stands in view (no crossing)', async () => {
+    const r = start({ cameras: [cam()], face: withFaces, capture: { maxShots: 5 } });
+    await walk([{ x: 200, value: 200, from: 200, to: 210 }]);
+    await until(() => r.shots.length === 1);
+    expect(r.events).toEqual([]);
+    const s = r.shots[0]!;
+    expect(s).toMatchObject({ sighting: true, identity: 'unknown', cameraId: 'cam1' });
+    expect(s.eventId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+    expect(r.events.map((e) => e.eventId)).not.toContain(s.eventId);
+    expect(s.images.length).toBeGreaterThanOrEqual(1);
+    expect(s.vectors).toHaveLength(s.images.length);
+    await new Promise((res) => setTimeout(res, 200));
+    expect(r.shots).toHaveLength(1);
+  });
+
+  it('a monitoring camera with capture reports a stranger as a sighting', async () => {
+    const r = start({ cameras: [cam({ mode: 'monitoring', line: null })], face: withFaces, capture: { maxShots: 5 } });
+    await walk([{ x: 200, value: 200, from: 200, to: 210 }]);
+    await until(() => r.shots.length === 1);
+    expect(r.shots[0]).toMatchObject({ sighting: true, identity: 'unknown' });
+    expect(r.events).toEqual([]);
+  });
+
+  it('a matched person standing in view gets one sighting of matchedShots pictures per 30 minutes', async () => {
+    const r = start({ cameras: [cam()], face: withFaces, capture: { maxShots: 6, matchedShots: 2 } });
+    await walk([{ x: 200, value: 255, from: 200, to: 210 }]);
+    await until(() => r.shots.length === 1);
+    expect(r.shots[0]).toMatchObject({ sighting: true, identity: 'matched', employeeId: ASHA });
+    expect(r.shots[0]!.images).toHaveLength(2);
+    await walk([{ x: 400, value: 255, from: 200, to: 210 }], 'cam1', Date.now() + 10 * 60_000);
+    await new Promise((res) => setTimeout(res, 300));
+    expect(r.shots).toHaveLength(1);
+  });
+
   it('setConfig uses face.samples for matching', async () => {
     const r = start({ cameras: [cam()], face: { ...withFaces!, templates: [], samples: [templates[0]!] } });
     expect(r.manager.status().templates).toBe(1);
     await walk([{ x: 200, from: 170, to: 330 }]);
     await until(() => r.events.length === 1);
     expect(r.events[0]).toMatchObject({ identity: 'matched', employeeId: ASHA });
+  });
+
+  it('counts why faces were not usable, per camera, and reports it once a minute', async () => {
+    const small: FaceEngine = Object.assign(new FakeFaces(), { quality: () => ({ ok: false as const, reason: 'too small' }) });
+    const r = start({ cameras: [cam()], face: withFaces }, { faces: small });
+    await walk([{ x: 200, from: 170, to: 330 }]);
+    await until(() => r.events.length === 1);
+    expect(r.events[0]!.identity).toBe('no_face');
+    const stats = r.manager.takeFaceStats();
+    expect(stats).toHaveLength(1);
+    expect(stats[0]).toMatchObject({ cameraId: 'cam1', used: 0 });
+    expect(stats[0]!.rejected['too small']).toBeGreaterThan(0);
+    expect(r.manager.takeFaceStats()).toEqual([]); // counters reset once taken
   });
 
   it('counts people without any face processing when recognition is disabled', async () => {

@@ -436,6 +436,8 @@ function Privacy() {
           faceRecognition: s.faceRecognition,
           captureUnknownFaces: s.captureUnknownFaces,
           unknownFaceShots: s.unknownFaceShots,
+          appearanceLinking: s.appearanceLinking,
+          appearanceThreshold: s.appearanceThreshold,
           ...(textChanged && { consentText: s.consentText }),
           consentVersion: s.consentVersion,
           retention: s.retention,
@@ -482,6 +484,18 @@ function Privacy() {
         <div className="mt-3 grid gap-3 sm:grid-cols-5">
           <Field label="Pictures per unrecognised person" hint="5 to 10; fewer if the face was not clearly visible."><Input type="number" min={5} max={10} value={s.unknownFaceShots} onChange={(e) => set({ unknownFaceShots: Number(e.target.value) })} /></Field>
           <Field label="Keep unnamed groups for (days)" hint="1 to 90."><Input type="number" min={1} max={90} value={s.retention.facesDays} onChange={(e) => set({ retention: { ...s.retention, facesDays: Number(e.target.value) } })} /></Field>
+        </div>
+      </Panel>
+      <Panel title="Recognise by clothing within a day">
+        <p className="mb-3 max-w-3xl text-sm text-muted">
+          When the entrance camera cannot see a face, the edge still notes the colours of the person's clothing. If someone recognised by face on another camera the same day is wearing nearly identical colours, the faceless entry or exit is linked to them. Only same-day clothing colours are compared, not faces, and similar or uniform clothing can cause wrong or missed links. Linked entries count towards attendance but show as pending verification in Review until someone confirms them.
+        </p>
+        <label className="flex items-center gap-2 text-sm">
+          <Switch label="Recognise by clothing" checked={s.faceRecognition && s.appearanceLinking} disabled={!s.faceRecognition} onChange={(appearanceLinking) => set({ appearanceLinking })} />
+          {!s.faceRecognition ? 'Needs facial recognition to be on' : s.appearanceLinking ? 'On' : 'Off'}
+        </label>
+        <div className="mt-3 grid gap-3 sm:grid-cols-5">
+          <Field label="Clothing similarity needed" hint="0.7 to 0.99; higher links fewer entries."><Input type="number" step={0.01} min={0.7} max={0.99} value={s.appearanceThreshold} onChange={(e) => set({ appearanceThreshold: Number(e.target.value) })} /></Field>
         </div>
       </Panel>
       <Panel title="Retention (days)">

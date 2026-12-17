@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { loadOrg } from '../src/modules/workforce/org.js';
 import { createWorld, fp, picture, waitFor, type World } from './workforce-helpers.js';
@@ -174,6 +175,14 @@ describe('grouping faces from the cameras', () => {
     const cluster = (await db().query('SELECT * FROM wf_face_clusters WHERE id = $1', [(await rows(id))[0].cluster_id])).rows[0];
     expect(cluster).toMatchObject({ suggested_employee_id: emp });
     expect(cluster.suggested_score).toBeCloseTo(0.4, 5);
+  });
+
+  it('a sighting set (no crossing behind it) is stored and grouped like any other', async () => {
+    const eventId = randomUUID();
+    w.edge.raw({ type: 'workforceFaces', eventId, cameraId: w.cameras.entry, at: new Date(w.clock.now.getTime() - 60_000).toISOString(), images: [picture(5), picture(6)], vectors: [fp(21), fp(21, 1)], identity: 'unknown', model: 'sface-2021dec', sighting: true });
+    await waitFor(async () => (await rows(eventId)).length === 2);
+    expect((await db().query('SELECT 1 FROM wf_events WHERE id = $1', [eventId])).rows).toHaveLength(0);
+    expect((await rows(eventId)).every((r) => r.cluster_id !== null && r.status === 'pending')).toBe(true);
   });
 
   it('a re-sent set is not duplicated', async () => {

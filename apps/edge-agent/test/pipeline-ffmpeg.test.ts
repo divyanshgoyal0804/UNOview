@@ -19,7 +19,10 @@ describe('ffmpeg helpers (no FFmpeg needed)', () => {
   it('builds the documented command: tcp, 640 wide, fps clamped 1..5, rgb24 rawvideo on stdout', () => {
     const a = ffmpegArgs('rtsp://127.0.0.1:8555/replay/abc/o0/x', 2);
     expect(a.join(' ')).toContain('-rtsp_transport tcp -i rtsp://127.0.0.1:8555/replay/abc/o0/x');
-    expect(a.join(' ')).toContain('-vf scale=640:-2 -r 2 -f rawvideo -pix_fmt rgb24 pipe:1');
+    // Frames are dropped to the target rate BEFORE scaling: scaling all 25 fps of a camera's stream and then
+    // discarding most of them cost ~2.6x the CPU (8 cameras starved a 4-core edge box).
+    expect(a.join(' ')).toContain('-vf fps=2,scale=640:-2 -r 2 -f rawvideo -pix_fmt rgb24 pipe:1');
+    expect(ffmpegArgs('x.mkv', 4, 1280).join(' ')).toContain("-vf fps=4,scale='min(1280,iw)':-2 -r 4");
     expect(ffmpegArgs('x.mkv', 99).join(' ')).toContain('-r 5 ');
     expect(ffmpegArgs('x.mkv', 0).join(' ')).toContain('-r 1 ');
     expect(ffmpegArgs('x.mkv', 2)).not.toContain('-rtsp_transport');
