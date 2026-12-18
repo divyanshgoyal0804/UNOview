@@ -1,17 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { api, type EdgeLog, type LogLevel } from '../lib/api';
-import { Button, Dot, Empty, ErrorNote, Input, Loading, PageHeader, Select, toolbarSelectCls, useData } from '../components/ui';
+import { Button, Dot, Empty, ErrorNote, Input, Loading, PageHeader, Select, Skeleton, Tag, Toolbar, ToolbarSpacer, toolbarSelectCls, useData } from '../components/ui';
 
 /** Lines kept in the browser; older ones scroll off (they stay in the server history). */
 const MAX_LINES = 3000;
 const PAGE = 300;
 
-const LEVEL_CLS: Record<LogLevel, string> = {
-  debug: 'text-faint',
-  info: 'text-ink',
-  warn: 'text-amber-500',
-  error: 'text-red-500',
+/** Level colour is always paired with the level word (and a edge stripe for warn/error). */
+const LEVEL_CLS: Record<LogLevel, { text: string; row: string }> = {
+  debug: { text: 'text-faint', row: 'border-transparent text-muted' },
+  info: { text: 'text-accent', row: 'border-transparent text-ink' },
+  warn: { text: 'text-warn', row: 'border-warn bg-warn/[0.05] text-ink' },
+  error: { text: 'text-rec', row: 'border-rec bg-rec/[0.07] text-ink' },
 };
 
 function clock(iso: string): string {
@@ -46,10 +47,10 @@ export function LogsPage() {
           ) : undefined
         }
       />
-      {sites.loading && <Loading />}
-      <ErrorNote error={sites.error} className="mx-4 sm:mx-6" />
+      {sites.loading && <Loading label="Loading sites" />}
+      <ErrorNote error={sites.error} className="mx-4 sm:mx-8" />
       {!sites.loading && !edgeSites.length && (
-        <div className="p-6"><Empty title="No edge sites yet" icon="devices">Create a remote site in Settings and install the edge agent on its machine. Its logs appear here.</Empty></div>
+        <div className="px-4 sm:px-8"><Empty title="No edge sites yet" icon="devices">Create a remote site in Settings and install the edge agent on its machine. Its logs appear here.</Empty></div>
       )}
       {site && <LogViewer key={site.id} siteId={site.id} online={Boolean(site.agent?.online)} />}
     </div>
@@ -163,10 +164,10 @@ function LogViewer({ siteId, online: initialOnline }: { siteId: string; online: 
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3 p-4 sm:p-6">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="inline-flex items-center gap-2 text-sm">
-          <Dot tone={online ? 'live' : 'off'} pulse={online} />
+    <div className="flex min-h-0 flex-1 flex-col gap-3 px-4 pb-4 sm:px-8">
+      <Toolbar sticky>
+        <span className="inline-flex items-center gap-2 px-1 text-sm">
+          <Dot tone={online ? 'live' : 'off'} pulse={online && !paused} />
           {online ? 'Agent connected' : 'Agent offline (showing stored lines)'}
         </span>
         <Select className={toolbarSelectCls} aria-label="Minimum level" value={level} onChange={(e) => setLevel(e.target.value as LogLevel | '')}>
@@ -182,13 +183,14 @@ function LogViewer({ siteId, online: initialOnline }: { siteId: string; online: 
           ))}
         </Select>
         <div className="min-w-48 flex-1 sm:max-w-xs">
-          <Input aria-label="Search logs" placeholder="Search…" value={text} onChange={(e) => setText(e.target.value)} />
+          <Input aria-label="Search logs" placeholder="Search logs" value={text} onChange={(e) => setText(e.target.value)} />
         </div>
-        <Button variant={paused ? 'primary' : 'secondary'} onClick={() => setPaused((p) => !p)}>{paused ? 'Resume' : 'Pause'}</Button>
+        <ToolbarSpacer />
+        <Button variant={paused ? 'primary' : 'secondary'} onClick={() => setPaused((p) => !p)} aria-pressed={paused}>{paused ? 'Resume' : 'Pause'}</Button>
         <Button variant={follow ? 'primary' : 'secondary'} onClick={() => setFollow((f) => !f)} aria-pressed={follow}>Follow</Button>
         <Button variant="secondary" onClick={() => setWrap((w) => !w)} aria-pressed={wrap}>{wrap ? 'No wrap' : 'Wrap'}</Button>
         <Button variant="ghost" onClick={download} disabled={!lines.length}>Download</Button>
-      </div>
+      </Toolbar>
       <ErrorNote error={error} />
       <div
         ref={box}
@@ -197,26 +199,36 @@ function LogViewer({ siteId, online: initialOnline }: { siteId: string; online: 
           const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
           if (!atBottom && follow) setFollow(false);
         }}
-        className="min-h-64 flex-1 overflow-auto rounded-md border border-line bg-canvas p-2 font-mono text-xs leading-5"
+        className="scroll-thin min-h-[50vh] flex-1 overflow-auto rounded-xl border border-line bg-black py-2 font-mono text-xs leading-5 shadow-[inset_0_1px_0_rgb(255_255_255/0.04)]"
         role="log"
         aria-live="off"
         aria-label="Edge log lines"
       >
         {more && lines.length > 0 && (
-          <button type="button" onClick={() => void older()} className="mb-2 block text-accent hover:underline">Load older lines</button>
+          <button type="button" onClick={() => void older()} className="mb-2 ml-3 inline-flex min-h-11 items-center rounded-sm text-accent hover:text-accent-strong hover:underline sm:min-h-0">Load older lines</button>
         )}
-        {loading && !lines.length && <Loading />}
-        {!loading && !lines.length && <p className="p-4 text-muted">No log lines yet. They appear here as soon as the edge agent (version with log shipping) is running and connected.</p>}
+        {loading && !lines.length && (
+          <div className="space-y-2 px-3" aria-hidden>
+            {[78, 52, 90, 64, 70, 40].map((w, i) => (
+              <div key={i} style={{ width: `${w}%` }}><Skeleton className="h-3.5" /></div>
+            ))}
+          </div>
+        )}
+        {!loading && !lines.length && <p className="px-4 py-6 text-sm text-muted">No log lines yet. They appear here as soon as the edge agent (version with log shipping) is running and connected.</p>}
         {lines.map((l) => (
-          <div key={l.id} className={`flex gap-2 ${LEVEL_CLS[l.level]}`}>
+          <div key={l.id} className={`flex gap-2 border-l-2 px-3 hover:bg-white/[0.04] ${LEVEL_CLS[l.level].row}`}>
             <span className="shrink-0 text-faint tabular">{clock(l.t)}</span>
-            <span className="w-14 shrink-0 uppercase">{l.level}</span>
+            <span className={`w-12 shrink-0 font-semibold uppercase ${LEVEL_CLS[l.level].text}`}>{l.level}</span>
             <span className="max-w-40 shrink-0 truncate text-muted" title={l.source}>{l.source}</span>
             <span className={wrap ? 'min-w-0 whitespace-pre-wrap break-words' : 'whitespace-pre'}>{l.msg}</span>
           </div>
         ))}
       </div>
-      {paused && <p className="text-xs text-muted">Paused: new lines are held and appear when you resume.</p>}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted" role="status">
+        <span className="tabular">{lines.length} lines</span>
+        {paused && <Tag tone="warn">Paused: new lines are held until you resume</Tag>}
+        {!paused && !follow && lines.length > 0 && <Tag>Not following: press Follow to jump to the newest line</Tag>}
+      </div>
     </div>
   );
 }

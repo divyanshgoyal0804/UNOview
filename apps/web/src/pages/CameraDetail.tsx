@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router';
 import { api } from '../lib/api';
 import { Icon } from '../components/icons';
 import { useAuth } from '../lib/auth';
-import { Button, ErrorNote, Field, Input, linkCls, Loading, PageHeader, Panel, resolution, Segmented, Select, StatusLabel, useData } from '../components/ui';
+import { BUTTON_BASE, Button, ErrorNote, Field, Input, linkCls, Loading, PageHeader, Panel, resolution, Section, Segmented, Select, StatusLabel, Switch, Tag, Toolbar, useData } from '../components/ui';
 import { liveUrls, VideoTile } from '../components/VideoTile';
 import { PtzControls, PtzOverlay } from '../components/PtzControls';
 
@@ -25,7 +25,7 @@ export function CameraDetailPage() {
   }, [data?.camera]);
 
   if (loading && !data) return <Loading label="Loading camera" />;
-  if (error || !data) return <div className="p-4 sm:p-6"><ErrorNote error={error} /></div>;
+  if (error || !data) return <div className="space-y-3 p-4 sm:p-6"><ErrorNote error={error} /></div>;
   const c = data.camera;
   const nvrs = (devices.data?.devices ?? []).filter((d) => d.id !== c.deviceId && (d.capabilities?.replay || d.adapterId === 'dahua-compatible'));
 
@@ -52,42 +52,59 @@ export function CameraDetailPage() {
   };
 
   return (
-    <div>
+    <div className="pb-8">
+      <div className="px-4 pt-4 sm:px-8">
+        <Link to="/live" className={linkCls}>
+          <Icon name="arrowLeft" className="mr-1.5 size-4" />
+          Live view
+        </Link>
+      </div>
       <PageHeader
         title={c.name}
         description={`${c.deviceName}${c.deviceKind === 'nvr' ? `, channel ${c.channel}` : ''}`}
         actions={
           <>
-            {c.playbackAvailable && <Link to={`/playback?camera=${c.id}`} className={linkCls}>Review recordings</Link>}
+            <StatusLabel status={c.deviceStatus} />
+            {c.playbackAvailable && (
+              <Link to={`/playback?camera=${c.id}`} className={`${BUTTON_BASE} ${'bg-white/[0.06] text-ink shadow-[inset_0_0_0_1px_rgb(255_255_255/0.1)] hover:bg-white/[0.11]'}`}>
+                <Icon name="playback" className="size-4" />
+                Review recordings
+              </Link>
+            )}
             {admin && <Link to={`/devices/${c.deviceId}`} className={linkCls}>Open device</Link>}
           </>
         }
       />
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 p-4 sm:p-6 xl:grid-cols-[minmax(0,3fr)_minmax(320px,1fr)]">
-        <div className="min-w-0 space-y-3 max-sm:-mx-4">
-          {c.enabled ? (
-            <VideoTile
-              key={stream}
-              {...liveUrls(c.id, stream)}
-              title={c.name}
-              subtitle={stream === 'main' ? 'Main stream' : 'Substream'}
-              fullscreenOverlay={c.ptz && c.canPtz ? <PtzOverlay camera={c} /> : undefined}
-            />
-          ) : (
-            <div className="flex aspect-video items-center justify-center bg-[#0a0c0f] text-muted">This camera is disabled.</div>
-          )}
-          <div className="px-4 sm:px-0">
-          <Segmented
-            label="Stream"
-            value={stream}
-            onChange={setStream}
-            className="max-sm:flex"
-            options={c.streams.map((s) => ({ value: s.role, label: `${s.role === 'main' ? 'Main' : 'Substream'} ${resolution(s.width, s.height)}`.trim() }))}
-          />
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 px-2 sm:px-8 lg:grid-cols-[minmax(0,1fr)_20rem]">
+        <div className="min-w-0 space-y-3">
+          <div className="overflow-hidden rounded-2xl bg-black">
+            {c.enabled ? (
+              <VideoTile
+                key={stream}
+                {...liveUrls(c.id, stream)}
+                title={c.name}
+                subtitle={stream === 'main' ? 'Main stream' : 'Substream'}
+                fullscreenOverlay={c.ptz && c.canPtz ? <PtzOverlay camera={c} /> : undefined}
+              />
+            ) : (
+              <div className="flex aspect-video flex-col items-center justify-center gap-2 text-muted">
+                <Icon name="image" className="size-7 text-faint" />
+                This camera is disabled.
+              </div>
+            )}
           </div>
+          <Toolbar>
+            <Segmented
+              label="Stream"
+              value={stream}
+              onChange={setStream}
+              className="max-sm:flex max-sm:w-full"
+              options={c.streams.map((s) => ({ value: s.role, label: `${s.role === 'main' ? 'Main' : 'Substream'} ${resolution(s.width, s.height)}`.trim() }))}
+            />
+          </Toolbar>
         </div>
 
-        <div className="space-y-6">
+        <div className="space-y-4 px-2 sm:px-0">
           {c.ptz && c.canPtz && c.enabled && (
             <Panel title="PTZ control">
               <PtzControls camera={c} />
@@ -111,15 +128,22 @@ export function CameraDetailPage() {
               <dd>{c.playbackAvailable ? (c.playbackDeviceId ? 'From assigned recorder' : 'From this device') : 'Not available'}</dd>
             </dl>
           </Panel>
+        </div>
+      </div>
 
-          {admin && (
-            <Panel title="Camera settings">
-              <div className="space-y-4">
+      {admin && (
+        <div className="mt-10 px-4 sm:px-8">
+          <Section layout="split" title="Camera settings" description="Name, visibility, and where recordings and PTZ come from.">
+            <Panel>
+              <div className="max-w-xl space-y-4">
                 <Field label="Name"><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
-                <label className="flex min-h-11 items-center gap-3 text-sm sm:min-h-0 sm:gap-2">
-                  <input type="checkbox" checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} className="size-4" />
-                  Show this camera in live and playback views
-                </label>
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <div className="text-sm font-medium">Show in live and playback</div>
+                    <div className="text-xs text-muted">Turn off to hide this camera from every view.</div>
+                  </div>
+                  <Switch checked={form.enabled} onChange={(v) => setForm({ ...form, enabled: v })} label="Show this camera in live and playback views" />
+                </div>
                 <Field label="Recorder for playback" hint="Use when an NVR records this camera, so footage comes from the NVR while live video comes from the camera.">
                   <Select value={form.playbackDeviceId} onChange={(e) => setForm({ ...form, playbackDeviceId: e.target.value })}>
                     <option value="">This device</option>
@@ -146,13 +170,13 @@ export function CameraDetailPage() {
                 <ErrorNote error={saveError} />
                 <div className="flex items-center gap-3">
                   <Button variant="primary" busy={saving} onClick={() => void save()}>Save settings</Button>
-                  {saved && <span className="inline-flex items-center gap-1.5 text-sm text-live"><Icon name="check" className="size-4" />Settings saved</span>}
+                  {saved && <Tag tone="live"><Icon name="check" className="size-3.5" />Saved</Tag>}
                 </div>
               </div>
             </Panel>
-          )}
+          </Section>
         </div>
-      </div>
+      )}
     </div>
   );
 }

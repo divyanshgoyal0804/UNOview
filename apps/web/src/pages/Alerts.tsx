@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { Icon } from '../components/icons';
-import { Button, Empty, ErrorNote, formatTime, formatWhen, Loading, PageHeader, Select, SeverityLabel, useData, linkCls } from '../components/ui';
+import { BUTTON_BASE, Button, Empty, ErrorNote, formatTime, formatWhen, Loading, PageHeader, Panel, Segmented, Select, SeverityLabel, Skeleton, Tag, Toolbar, ToolbarSpacer, toolbarSelectCls, useData, linkCls } from '../components/ui';
 import { useAlerts } from '../lib/alerts';
 import { kindLabel, recordingLink, STATUS_LABEL } from '../lib/alertMeta';
 import { api, type Alert, type AlertQuery, type AlertStatus, type Severity } from '../lib/api';
@@ -150,28 +150,33 @@ export function AlertsPage() {
   return (
     <div>
       <PageHeader title="Alerts" description="Incidents from your cameras, newest first." />
-      <div role="search" aria-label="Filter alerts" className="grid grid-cols-2 gap-2 border-y border-line bg-panel px-3 py-3 sm:flex sm:flex-wrap sm:items-center sm:px-6">
-        <label>
-          <span className="sr-only">Severity</span>
-          <Select value={filters.severity} onChange={(e) => set('severity', e.target.value as Severity | '')} className="sm:w-40">
-            <option value="">All severities</option>
-            <option value="critical">Critical</option>
-            <option value="warning">Warning</option>
-            <option value="info">Info</option>
-          </Select>
-        </label>
-        <label>
-          <span className="sr-only">Status</span>
-          <Select value={filters.status} onChange={(e) => set('status', e.target.value as AlertStatus | '')} className="sm:w-40">
-            <option value="">Any status</option>
-            <option value="new">New</option>
-            <option value="acknowledged">Acknowledged</option>
-            <option value="resolved">Resolved</option>
-          </Select>
-        </label>
+      <div className="space-y-4 px-4 pb-8 sm:px-8">
+      <Toolbar sticky>
+        <Segmented<Severity | ''>
+          label="Severity"
+          value={filters.severity}
+          onChange={(v) => set('severity', v)}
+          options={[
+            { value: '', label: 'All' },
+            { value: 'critical', label: 'Critical' },
+            { value: 'warning', label: 'Warning' },
+            { value: 'info', label: 'Info' },
+          ]}
+        />
+        <Segmented<AlertStatus | ''>
+          label="Status"
+          value={filters.status}
+          onChange={(v) => set('status', v)}
+          options={[
+            { value: '', label: 'Any status' },
+            { value: 'new', label: 'New' },
+            { value: 'acknowledged', label: 'Acknowledged' },
+            { value: 'resolved', label: 'Resolved' },
+          ]}
+        />
         <label>
           <span className="sr-only">Camera</span>
-          <Select value={filters.cameraId} onChange={(e) => set('cameraId', e.target.value)} className="sm:w-52">
+          <Select value={filters.cameraId} onChange={(e) => set('cameraId', e.target.value)} className={`${toolbarSelectCls} w-full sm:w-48`}>
             <option value="">All cameras</option>
             {cameras.map((c) => (
               <option key={c.id} value={c.id}>
@@ -182,7 +187,7 @@ export function AlertsPage() {
         </label>
         <label>
           <span className="sr-only">Time period</span>
-          <Select value={filters.period} onChange={(e) => set('period', e.target.value)} className="sm:w-44">
+          <Select value={filters.period} onChange={(e) => set('period', e.target.value)} className={`${toolbarSelectCls} w-full sm:w-40`}>
             {PERIODS.map((p) => (
               <option key={p.value} value={p.value}>
                 {p.label}
@@ -190,17 +195,23 @@ export function AlertsPage() {
             ))}
           </Select>
         </label>
+        <ToolbarSpacer />
+        {!loading && <span className="px-1 text-xs text-muted tabular" role="status">{items.length}{cursor ? '+' : ''} {items.length === 1 ? 'alert' : 'alerts'}</span>}
         {filtered && (
-          <Button variant="ghost" onClick={() => setFilters(NO_FILTERS)} className="col-span-2 sm:col-span-1">
+          <Button variant="ghost" onClick={() => setFilters(NO_FILTERS)}>
             Clear filters
           </Button>
         )}
-      </div>
+      </Toolbar>
 
-      <div className="p-4 sm:p-6">
+      <div>
         <ErrorNote error={error ?? actions.error} className="mb-4" />
         {loading ? (
-          <Loading label="Loading alerts" />
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4" role="status" aria-label="Loading alerts">
+            {[0, 1, 2, 3, 4, 5].map((i) => (
+              <Skeleton key={i} className="aspect-[4/3] rounded-xl" />
+            ))}
+          </div>
         ) : !items.length ? (
           filtered ? (
             <Empty icon="bell" title="No alerts match these filters" action={<Button onClick={() => setFilters(NO_FILTERS)}>Clear filters</Button>}>
@@ -233,6 +244,7 @@ export function AlertsPage() {
           </>
         )}
       </div>
+      </div>
     </div>
   );
 }
@@ -242,30 +254,39 @@ function Thumb({ alert, className = '' }: { alert: Alert; className?: string }) 
   return alert.hasSnapshot && !failed ? (
     <img src={api.alertSnapshotUrl(alert.id)} alt={`Still frame from ${alert.cameraName ?? 'the recorder'}`} loading="lazy" onError={() => setFailed(true)} className={`size-full bg-black object-cover ${className}`} />
   ) : (
-    <div className="flex size-full flex-col items-center justify-center gap-1.5 bg-[#0a0c0f] text-faint">
+    <div className="flex size-full flex-col items-center justify-center gap-1.5 bg-black text-faint">
       <Icon name="image" className="size-7" />
       <span className="text-xs">No still frame</span>
     </div>
   );
 }
 
+function StatusTag({ status }: { status: Alert['status'] }) {
+  return (
+    <Tag tone={status === 'new' ? 'accent' : status === 'resolved' ? 'live' : 'idle'}>
+      {status === 'resolved' && <Icon name="check" className="size-3.5" />}
+      {STATUS_LABEL[status]}
+    </Tag>
+  );
+}
+
 function AlertCard({ alert: a, busy, onAck, onResolve }: { alert: Alert; busy: string | null; onAck: () => void; onResolve: () => void }) {
   const isNew = a.status === 'new';
+  const hot = a.severity === 'critical' && a.status !== 'resolved';
   return (
-    <article className={`flex h-full flex-col overflow-hidden rounded-lg border bg-panel ${a.severity === 'critical' && a.status !== 'resolved' ? 'border-alert/50' : 'border-line'}`}>
+    <article className={`surface lift flex h-full flex-col overflow-hidden rounded-xl ${hot ? '!border-alert/50' : ''}`}>
       <Link to={`/alerts/${a.id}`} className="group block">
         <div className="relative aspect-video overflow-hidden bg-black">
-          <Thumb alert={a} className="transition-transform duration-200 group-hover:scale-[1.02]" />
-          <span className="osd-chip absolute left-2 top-2 inline-flex items-center px-2 py-1">
+          <Thumb alert={a} className="transition-transform duration-300 group-hover:scale-[1.03]" />
+          <span className="osd-chip absolute left-2 top-2 inline-flex items-center px-2.5 py-1">
             <SeverityLabel severity={a.severity} className="text-xs font-medium" />
           </span>
-          {a.count > 1 && <span className="osd-chip absolute right-2 top-2 px-2 py-1 text-xs tabular">{a.count} times</span>}
+          {a.count > 1 && <span className="osd-chip absolute right-2 top-2 px-2.5 py-1 text-xs tabular">{a.count} times</span>}
+          <span className="osd-chip absolute bottom-2 left-2 max-w-[calc(100%-1rem)] truncate px-2.5 py-1 text-xs">{a.cameraName ?? 'Recorder'}</span>
         </div>
         <div className="px-4 pb-1 pt-3">
           <h2 className="line-clamp-2 font-medium leading-snug group-hover:text-accent-strong">{a.title}</h2>
           <p className="mt-1 flex flex-wrap items-center gap-x-2 text-sm text-muted">
-            <span className="min-w-0 truncate">{a.cameraName ?? 'Recorder'}</span>
-            <span aria-hidden>·</span>
             <time dateTime={a.startedAt} title={formatTime(a.startedAt)}>
               {formatWhen(a.startedAt)}
             </time>
@@ -273,10 +294,7 @@ function AlertCard({ alert: a, busy, onAck, onResolve }: { alert: Alert; busy: s
         </div>
       </Link>
       <div className="mt-auto flex items-center gap-2 px-4 pb-3 pt-2">
-        <span className={`mr-auto inline-flex items-center gap-1.5 text-sm ${isNew ? 'font-medium text-ink' : 'text-muted'}`}>
-          {a.status === 'resolved' && <Icon name="check" className="size-4 text-live" />}
-          {STATUS_LABEL[a.status]}
-        </span>
+        <span className="mr-auto"><StatusTag status={a.status} /></span>
         {isNew && (
           <Button onClick={onAck} busy={busy === `ack:${a.id}`}>
             Acknowledge
@@ -307,7 +325,7 @@ export function AlertDetailPage() {
   if (loading) return <Loading label="Loading alert" />;
   if (error || !data)
     return (
-      <div className="p-4 sm:p-6">
+      <div className="p-4 sm:p-8">
         <Link to="/alerts" className={`${linkCls} mb-3 gap-1.5`}>
           <Icon name="arrowLeft" className="size-4" />
           All alerts
@@ -329,16 +347,16 @@ export function AlertDetailPage() {
 
   return (
     <div>
-      <div className="px-4 pt-4 sm:px-6 sm:pt-6">
+      <div className="px-4 pt-4 sm:px-8 sm:pt-6">
         <Link to="/alerts" className={`${linkCls} gap-1.5`}>
           <Icon name="arrowLeft" className="size-4" />
           All alerts
         </Link>
       </div>
-      <PageHeader title={a.title} description={a.deviceLevel ? 'This concerns the recorder, not one camera.' : undefined} />
-      <div className="grid gap-6 px-4 pb-8 sm:px-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
+      <PageHeader title={a.title} description={a.deviceLevel ? 'This concerns the recorder, not one camera.' : undefined} actions={<StatusTag status={a.status} />} />
+      <div className="grid gap-6 px-4 pb-8 sm:px-8 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <div>
-          <div className="relative overflow-hidden rounded-lg border border-line bg-black">
+          <div className="relative overflow-hidden rounded-2xl border border-line bg-black shadow-[0_0_60px_-30px_var(--color-glow)]">
             <div className="aspect-video">
               {a.hasSnapshot && !imgFailed ? (
                 <img src={api.alertSnapshotUrl(a.id)} alt={`Still frame from ${a.cameraName ?? 'the recorder'} when the alert began`} onError={() => setImgFailed(true)} className="size-full object-contain" />
@@ -349,16 +367,17 @@ export function AlertDetailPage() {
                 </div>
               )}
             </div>
-            <span className="osd-chip absolute left-3 top-3 inline-flex items-center px-2.5 py-1.5">
+            <span className="osd-chip absolute left-3 top-3 inline-flex items-center px-3 py-1.5">
               <SeverityLabel severity={a.severity} className="font-medium" />
             </span>
+            <time dateTime={a.startedAt} className="osd-chip absolute bottom-3 left-3 px-3 py-1.5 text-xs tabular">{formatTime(a.startedAt)}</time>
           </div>
         </div>
 
         <aside className="space-y-4">
           <div className="flex flex-col gap-2">
             {a.cameraId && (
-              <Link to={recordingLink(a.cameraId, a.startedAt)} className="inline-flex h-11 items-center justify-center gap-2 rounded-md bg-accent px-4 text-sm font-semibold text-accent-ink hover:bg-accent-strong sm:h-9">
+              <Link to={recordingLink(a.cameraId, a.startedAt)} className={`${BUTTON_BASE} bg-accent font-semibold text-accent-ink shadow-[inset_0_1px_0_rgb(255_255_255/0.4)] hover:bg-accent-strong hover:shadow-[0_0_26px_-4px_var(--color-glow)]`}>
                 <Icon name="playback" className="size-4" />
                 View recording
               </Link>
@@ -378,19 +397,16 @@ export function AlertDetailPage() {
             <ErrorNote error={actions.error} />
             {a.cameraId && <p className="text-xs text-faint">The recording starts 10 seconds before the alert.</p>}
           </div>
-          <dl className="grid grid-cols-[7rem_1fr] gap-x-4 gap-y-2.5 rounded-lg border border-line bg-panel p-4 text-sm">
-            <dt className="text-muted">Status</dt>
-            <dd className="flex items-center gap-1.5 font-medium">
-              {a.status === 'resolved' && <Icon name="check" className="size-4 text-live" />}
-              {STATUS_LABEL[a.status]}
-            </dd>
-            {rows.map(([k, v]) => (
-              <div key={k} className="contents">
-                <dt className="text-muted">{k}</dt>
-                <dd className="min-w-0 break-words">{v}</dd>
-              </div>
-            ))}
-          </dl>
+          <Panel>
+            <dl className="grid grid-cols-[6.5rem_1fr] gap-x-4 gap-y-3 text-sm">
+              {rows.map(([k, v]) => (
+                <div key={k} className="contents">
+                  <dt className="text-muted">{k}</dt>
+                  <dd className="min-w-0 break-words">{v}</dd>
+                </div>
+              ))}
+            </dl>
+          </Panel>
         </aside>
       </div>
     </div>

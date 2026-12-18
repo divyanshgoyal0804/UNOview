@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { GeometryEditor } from '../components/GeometryEditor';
 import { Icon } from '../components/icons';
-import { Button, Chip, Empty, ErrorNote, Field, Input, linkCls, Loading, PageHeader, Panel, Segmented, Select, SeverityLabel, Switch, useData } from '../components/ui';
+import { BUTTON_BASE, Button, Chip, Empty, ErrorNote, Field, Input, linkCls, Loading, PageHeader, Panel, Section, Segmented, Select, SeverityLabel, Skeleton, Switch, Tag, useData } from '../components/ui';
 import { ANALYTICS_KINDS, DEVICE_KINDS, EVENT_KIND_LABEL, WEEKDAYS } from '../lib/alertMeta';
 import { api, type AlertRule, type Camera, type EventKind, type Geometry, type RuleInput, type Schedule, type Severity } from '../lib/api';
 
@@ -28,13 +28,13 @@ function describeRule(r: AlertRule, cameras: Camera[]): string {
 export function RulesPage() {
   const sites = useData(() => api.sites(), []);
   const cams = useData(() => api.cameras(), []);
-  if (sites.loading) return <Loading />;
-  if (sites.error) return <div className="p-4 sm:p-6"><ErrorNote error={sites.error} /></div>;
+  if (sites.loading) return <Loading label="Loading rules" />;
+  if (sites.error) return <div className="p-4 sm:p-8"><ErrorNote error={sites.error} /></div>;
   const list = sites.data?.sites ?? [];
   return (
     <div>
       <PageHeader title="Alert rules" description="Decide which events raise an alert, on which cameras, when, and how loudly." />
-      <div className="max-w-4xl space-y-8 p-4 pt-0 sm:p-6 sm:pt-0">
+      <div className="space-y-10 px-4 pb-8 sm:px-8">
         {!list.length && <Empty icon="rules" title="No sites yet">Add a device first. Each site starts with rules for tampering, lost video and storage problems.</Empty>}
         {list.map((s) => (
           <SiteRules key={s.id} siteId={s.id} siteName={s.name} showName={list.length > 1} cameras={(cams.data?.cameras ?? []).filter((c) => c.siteId === s.id)} />
@@ -60,37 +60,53 @@ function SiteRules({ siteId, siteName, showName, cameras }: { siteId: string; si
     }
   };
 
+  const newRule = (
+    <Link to={`/rules/${siteId}/new`} className={`${BUTTON_BASE} bg-accent font-semibold text-accent-ink shadow-[inset_0_1px_0_rgb(255_255_255/0.4)] hover:bg-accent-strong hover:shadow-[0_0_26px_-4px_var(--color-glow)]`}>
+      <Icon name="plus" className="size-4" />
+      New rule
+    </Link>
+  );
+  const active = rules.filter((r) => r.enabled).length;
+
   return (
-    <section aria-label={showName ? `Rules for ${siteName}` : 'Rules'}>
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
-        {showName ? <h2 className="text-lg font-semibold">{siteName}</h2> : <h2 className="text-lg font-semibold">Rules</h2>}
-        <Link to={`/rules/${siteId}/new`} className="inline-flex h-11 items-center justify-center gap-2 rounded-md bg-accent px-4 text-sm font-semibold text-accent-ink hover:bg-accent-strong sm:h-9 sm:px-3">
-          <Icon name="plus" className="size-4" />
-          New rule
-        </Link>
+    <section aria-label={showName ? `Rules for ${siteName}` : 'Rules'} className="space-y-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-semibold tracking-tight">{showName ? siteName : 'Rules'}</h2>
+          {!loading && rules.length > 0 && <p className="mt-0.5 text-sm text-muted tabular">{active} of {rules.length} on</p>}
+        </div>
+        {newRule}
       </div>
-      <ErrorNote error={error ?? actionError} className="mb-3" />
+      <ErrorNote error={error ?? actionError} />
       {loading ? (
-        <Loading />
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {[0, 1, 2].map((i) => (
+            <Skeleton key={i} className="h-32 rounded-xl" />
+          ))}
+        </div>
       ) : !rules.length ? (
-        <Empty icon="rules" title="No rules for this site">Create a rule to be alerted about something specific.</Empty>
+        <Empty icon="rules" title="No rules for this site" action={newRule}>Create a rule to be alerted about something specific.</Empty>
       ) : (
-        <ul className="divide-y divide-line rounded-lg border border-line bg-panel">
+        <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           {rules.map((r) => (
-            <li key={r.id} className="flex items-center gap-1 pr-2 sm:pr-3">
-              <Link to={`/rules/${siteId}/${r.id}`} className={`flex min-h-16 min-w-0 flex-1 items-center gap-3 px-4 py-3 hover:bg-raised/60 ${r.enabled ? '' : 'opacity-60'}`}>
-                <span className="min-w-0 flex-1">
-                  <span className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
-                    <span className="font-medium">{r.name}</span>
+            <li key={r.id} className={`surface lift flex flex-col rounded-xl ${r.enabled ? '' : 'opacity-70'}`}>
+              <div className="flex items-start gap-2 p-4 pb-2">
+                <Link to={`/rules/${siteId}/${r.id}`} className="min-w-0 flex-1 rounded-sm">
+                  <span className="block truncate font-medium hover:text-accent-strong">{r.name}</span>
+                  <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
                     <SeverityLabel severity={r.severity} className="text-xs text-muted" />
-                    {!r.notify && <span className="text-xs text-faint">No push</span>}
+                    {!r.notify && <Tag>No push</Tag>}
                   </span>
-                  <span className="mt-0.5 line-clamp-2 text-sm text-muted">{describeRule(r, cameras)}</span>
+                </Link>
+                <span className="flex items-center gap-1">
+                  <span className="text-xs text-muted" aria-hidden>{r.enabled ? 'On' : 'Off'}</span>
+                  <Switch checked={r.enabled} onChange={(v) => void toggle(r, v)} label={`${r.name} enabled`} />
                 </span>
-                <Icon name="chevronRight" className="hidden size-4 text-faint sm:block" />
+              </div>
+              <Link to={`/rules/${siteId}/${r.id}`} className="mt-auto flex items-end gap-2 rounded-b-xl px-4 pb-4 pt-1" tabIndex={-1} aria-hidden>
+                <span className="line-clamp-3 flex-1 text-sm text-muted">{describeRule(r, cameras)}</span>
+                <Icon name="chevronRight" className="size-4 shrink-0 text-faint" />
               </Link>
-              <span className="text-xs text-muted">{r.enabled ? 'On' : 'Off'}</span>
-              <Switch checked={r.enabled} onChange={(v) => void toggle(r, v)} label={`${r.name} enabled`} />
             </li>
           ))}
         </ul>
@@ -130,8 +146,8 @@ export function RuleEditorPage() {
   const rule = useData(() => (isNew ? Promise.resolve(null) : api.rule(siteId, ruleId)), [siteId, ruleId]);
   const cams = useData(() => api.cameras(), []);
   const sites = useData(() => api.sites(), []);
-  if (rule.loading || cams.loading) return <Loading />;
-  if (rule.error || cams.error) return <div className="p-4 sm:p-6"><ErrorNote error={rule.error ?? cams.error} /></div>;
+  if (rule.loading || cams.loading) return <Loading label="Loading rule" />;
+  if (rule.error || cams.error) return <div className="p-4 sm:p-8"><ErrorNote error={rule.error ?? cams.error} /></div>;
   const initial: RuleInput = rule.data ? (({ id: _id, siteId: _s, ...rest }) => rest)(rule.data.rule) : BLANK;
   return <RuleForm key={ruleId} siteId={siteId} siteName={sites.data?.sites.find((s) => s.id === siteId)?.name} ruleId={isNew ? null : ruleId} initial={initial} cameras={(cams.data?.cameras ?? []).filter((c) => c.siteId === siteId)} />;
 }
@@ -218,7 +234,7 @@ function RuleForm({ siteId, siteName, ruleId, initial, cameras }: { siteId: stri
 
   return (
     <div className="pb-4">
-      <div className="px-4 pt-4 sm:px-6 sm:pt-6">
+      <div className="px-4 pt-4 sm:px-8 sm:pt-6">
         <Link to="/rules" className={`${linkCls} gap-1.5`}>
           <Icon name="arrowLeft" className="size-4" />
           All rules
@@ -230,11 +246,12 @@ function RuleForm({ siteId, siteName, ruleId, initial, cameras }: { siteId: stri
           e.preventDefault();
           void save();
         }}
-        className="px-4 sm:px-6"
+        className="px-4 sm:px-8"
         noValidate
       >
-        <div className="max-w-3xl space-y-6">
-        <Panel title="Basics">
+        <div className="space-y-10">
+        <Section layout="split" title="Basics" description="Name the rule, choose where events come from and how serious they are.">
+        <Panel>
           <div className="space-y-5">
             <Field label="Name">
               <Input value={r.name} onChange={(e) => set({ name: e.target.value })} placeholder="Person at the back door after hours" maxLength={128} autoFocus={!ruleId} />
@@ -286,7 +303,10 @@ function RuleForm({ siteId, siteName, ruleId, initial, cameras }: { siteId: stri
           </div>
         </Panel>
 
-        <Panel title="What to detect">
+        </Section>
+
+        <Section layout="split" title="What to detect" description="Pick the events that raise an alert.">
+        <Panel>
           <div className="flex flex-wrap gap-2" role="group" aria-label="Events">
             {kinds.map((k) => (
               <Chip key={k} selected={r.eventKinds.includes(k)} onClick={() => toggleKind(k)}>
@@ -312,7 +332,10 @@ function RuleForm({ siteId, siteName, ruleId, initial, cameras }: { siteId: stri
           )}
         </Panel>
 
-        <Panel title="Cameras">
+        </Section>
+
+        <Section layout="split" title="Cameras" description="Which cameras this rule covers.">
+        <Panel>
           <Segmented<'all' | 'some'>
             label="Cameras"
             value={r.cameraIds === null ? 'all' : 'some'}
@@ -335,8 +358,11 @@ function RuleForm({ siteId, siteName, ruleId, initial, cameras }: { siteId: stri
           )}
         </Panel>
 
+        </Section>
+
         {analytics && (
-          <Panel title="Where in the picture">
+          <Section layout="split" title="Where in the picture" description="Draw the area or line to watch.">
+          <Panel>
             <p className="mb-4 text-sm text-muted">Draw the area or line to watch. Without a drawing the rule looks at the whole picture. The same drawing applies to every camera this rule covers.</p>
             {frameChoices.length > 1 && (
               <div className="mb-4 max-w-xs">
@@ -358,9 +384,11 @@ function RuleForm({ siteId, siteName, ruleId, initial, cameras }: { siteId: stri
               </Field>
             </div>
           </Panel>
+          </Section>
         )}
 
-        <Panel title="When">
+        <Section layout="split" title="When" description="Limit the rule to certain days and hours.">
+        <Panel>
           <Segmented<'always' | 'set'>
             label="Schedule"
             value={scheduled ? 'set' : 'always'}
@@ -374,7 +402,7 @@ function RuleForm({ siteId, siteName, ruleId, initial, cameras }: { siteId: stri
           {scheduled && (
             <div className="mt-4 space-y-4">
               {r.schedule.windows.map((w, i) => (
-                <fieldset key={i} className="rounded-md border border-line bg-canvas p-3">
+                <fieldset key={i} className="rounded-lg border border-line bg-black/25 p-3">
                   <legend className="px-1 text-xs text-muted">Time window {i + 1}</legend>
                   <div className="flex flex-wrap gap-2" role="group" aria-label="Days">
                     {WEEKDAYS.map((d) => (
@@ -421,7 +449,10 @@ function RuleForm({ siteId, siteName, ruleId, initial, cameras }: { siteId: stri
           )}
         </Panel>
 
-        <Panel title="Repeats">
+        </Section>
+
+        <Section layout="split" title="Repeats" description="Avoid a flood of alerts for the same thing.">
+        <Panel>
           <div className="max-w-xs">
             <Field label="After an alert, wait" hint="Further matches inside this time count towards the same alert instead of raising a new one.">
               <Select value={r.cooldownSec} onChange={(e) => set({ cooldownSec: Number(e.target.value) })}>
@@ -434,9 +465,10 @@ function RuleForm({ siteId, siteName, ruleId, initial, cameras }: { siteId: stri
             </Field>
           </div>
         </Panel>
+        </Section>
 
         {problems.length > 0 && (
-          <div role="alert" className="rounded-md border border-warn/40 bg-warn/10 px-3 py-2.5 text-sm text-[#ffdf9f]">
+          <div role="alert" className="rounded-lg border border-warn/40 bg-warn/10 px-3.5 py-3 text-sm text-[#ffdf9f]">
             <ul className="list-disc pl-5">
               {problems.map((p) => (
                 <li key={p}>{p}</li>
@@ -447,7 +479,7 @@ function RuleForm({ siteId, siteName, ruleId, initial, cameras }: { siteId: stri
         <ErrorNote error={error} />
         </div>
 
-        <div className="pb-safe sticky bottom-0 -mx-4 mt-6 flex flex-wrap items-center gap-3 border-t border-line bg-canvas/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6">
+        <div className="mt-8 flex flex-wrap items-center gap-3 border-t border-line pt-5">
           <Button type="submit" variant="primary" busy={saving}>
             {ruleId ? 'Save rule' : 'Create rule'}
           </Button>

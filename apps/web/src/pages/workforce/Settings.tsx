@@ -1,7 +1,7 @@
 /** Organisation setup: branches, sites, locations, attendance cameras, people with access, rules, privacy and health. */
 import { useState, type FormEvent } from 'react';
 import { GeometryEditor } from '../../components/GeometryEditor';
-import { Button, Dot, ErrorNote, Field, formatTime, Input, Notice, Panel, Segmented, Select, Switch, useData } from '../../components/ui';
+import { Button, Dot, ErrorNote, Field, formatTime, Input, Notice, Panel, Section, Segmented, Select, Switch, Tag, useData } from '../../components/ui';
 import { Dialog, Resource, Table, useAction } from '../../components/wfui';
 import type { Geometry } from '../../lib/api';
 import { useWf, words, type CameraConfig, type Health, type Structure, type WfSettings } from '../../lib/wf';
@@ -12,7 +12,7 @@ export function WorkforceSettingsPage() {
   const [view, setView] = useState<View>('structure');
   return (
     <>
-      <div className="overflow-x-auto">
+      <div className="scroll-thin overflow-x-auto">
         <Segmented<View>
           label="Settings section"
           value={view}
@@ -31,10 +31,10 @@ export function WorkforceSettingsPage() {
       {view === 'cameras' && <Cameras />}
       {view === 'access' && <Members />}
       {view === 'rules' && (
-        <>
+        <div className="space-y-10">
           <Rules />
           <BranchRules />
-        </>
+        </div>
       )}
       {view === 'privacy' && <Privacy />}
       {view === 'health' && <HealthPanel />}
@@ -51,9 +51,10 @@ function StructureSettings() {
   const allSites: { id: string; name: string; mode: string; branchId: string | null }[] = [...structure.sites, ...structure.unassignedSites.map((s) => ({ ...s, branchId: null }))];
 
   return (
-    <>
+    <div className="space-y-10">
       <ErrorNote error={action.error} />
-      <Panel title="Branches">
+      <Section layout="split" title="Branches" description="Locations of your organisation, each with its own time zone.">
+<Panel>
         <ul className="mb-3 divide-y divide-line text-sm">
           {structure.branches.map((b) => <li key={b.id} className="flex justify-between gap-3 py-1.5"><span>{b.name}</span><span className="text-muted">{b.timezone}</span></li>)}
           {!structure.branches.length && <li className="py-1.5 text-muted">Add your first branch.</li>}
@@ -64,8 +65,10 @@ function StructureSettings() {
           <Button type="submit">Add branch</Button>
         </form>
       </Panel>
+</Section>
 
-      <Panel title="Sites">
+      <Section layout="split" title="Sites" description="Camera sites attached to a branch.">
+<Panel>
         {!me.platformAdmin && <p className="mb-3 text-sm text-muted">The platform administrator assigns sites to your organisation.</p>}
         {me.platformAdmin && !structure.branches.length && <Notice className="mb-3">A site is attached to a branch of your organisation. Add a branch in the panel above first, then choose it here.</Notice>}
         <ul className="divide-y divide-line text-sm">
@@ -85,8 +88,10 @@ function StructureSettings() {
           {!allSites.length && <li className="py-1.5 text-muted">No sites available. Create them under the main Settings page.</li>}
         </ul>
       </Panel>
+</Section>
 
-      <Panel title="Buildings, floors and zones">
+      <Section layout="split" title="Buildings, floors and zones" description="Optional places inside a site, used to count who is where.">
+<Panel>
         <Table
           empty="Optional: add locations to see occupancy by building, floor and zone."
           head={['Name', 'Kind', 'Site', 'Inside', 'Capacity', 'Restricted', '']}
@@ -121,7 +126,8 @@ function StructureSettings() {
           <Button type="submit" disabled={!loc.siteId}>Add location</Button>
         </form>
       </Panel>
-    </>
+</Section>
+    </div>
   );
 }
 
@@ -209,7 +215,7 @@ function CameraForm({ camera, onDone }: { camera: Structure['cameras'][number]; 
           <Field label="Minimum person confidence"><Input type="number" min={0.2} max={0.95} step={0.05} value={c.minPersonScore} onChange={(e) => setC({ ...c, minPersonScore: Number(e.target.value) })} /></Field>
         </div>
       </details>
-      <label className="flex items-center gap-2 text-sm"><Switch label="Camera enabled for attendance" checked={c.enabled} onChange={(enabled) => setC({ ...c, enabled })} /> Enabled</label>
+      <label className="flex items-center gap-2 text-sm"><Switch label="Camera enabled for attendance" checked={c.enabled} onChange={(enabled) => setC({ ...c, enabled })} /> Enabled for attendance</label>
       <ErrorNote error={action.error} />
       <div className="flex gap-3">
         <Button variant="primary" busy={action.busy} disabled={needsLine && !c.line} onClick={() => void action.run(async () => (await api.put(`/cameras/${camera.id}`, c), onDone()))}>Save camera</Button>
@@ -238,8 +244,8 @@ function Members() {
     });
   };
   return (
-    <>
-      <p className="text-sm text-muted">Sign-ins are created under the main Settings page. Give workforce-only people the “viewer” role there, so they get no camera access.</p>
+    <div className="space-y-10">
+      <p className="max-w-2xl text-sm text-muted">Sign-ins are created under the main Settings page. Give workforce-only people the “viewer” role there, so they get no camera access.</p>
       <Resource state={members}>
         {(d) => (
           <Table
@@ -257,7 +263,8 @@ function Members() {
           />
         )}
       </Resource>
-      <Panel title="Give or change access">
+      <Section layout="split" title="Give or change access" description="Choose who can use workforce features and where.">
+<Panel>
         <form onSubmit={save} className="space-y-3">
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Username"><Input required value={f.username} onChange={(e) => setF({ ...f, username: e.target.value })} /></Field>
@@ -277,7 +284,8 @@ function Members() {
           <Button type="submit" variant="primary" busy={action.busy}>Save access</Button>
         </form>
       </Panel>
-    </>
+</Section>
+    </div>
   );
 }
 
@@ -300,7 +308,7 @@ function Rules() {
   );
   return (
     <form
-      className="space-y-4"
+      className="space-y-10"
       onSubmit={(e) => {
         e.preventDefault();
         save({
@@ -317,7 +325,8 @@ function Rules() {
         });
       }}
     >
-      <Panel title="Attendance and occupancy">
+      <Section layout="split" title="Attendance and occupancy" description="How entries and exits turn into attendance and head counts.">
+<Panel>
         <div className="grid gap-3 sm:grid-cols-3">
           {num('duplicateWindowSec', 'Ignore repeats within (seconds)')}
           {num('maxPresenceHours', 'Longest believable stay (hours)')}
@@ -326,16 +335,22 @@ function Rules() {
           <Field label="Business hours start"><Input type="time" value={s.businessHours.start} onChange={(e) => set({ businessHours: { ...s.businessHours, start: e.target.value } })} /></Field>
           <Field label="Business hours end"><Input type="time" value={s.businessHours.end} onChange={(e) => set({ businessHours: { ...s.businessHours, end: e.target.value } })} /></Field>
         </div>
-        <label className="mt-3 flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={s.requireCleanEvidence} onChange={(e) => set({ requireCleanEvidence: e.target.checked })} /> Do not declare camera-tracked employees absent when cameras had gaps or unidentified people entered; mark them “pending verification”.</label>
-        <label className="mt-2 flex items-center gap-2 text-sm"><input type="checkbox" checked={s.visitorApprovalRequired} onChange={(e) => set({ visitorApprovalRequired: e.target.checked })} /> Visitors need security approval before check-in</label>
+        <div className="mt-4 space-y-1 border-t border-line pt-3">
+          <div className="flex items-center justify-between gap-4 text-sm"><span>Do not declare camera-tracked employees absent when cameras had gaps or unidentified people entered; mark them “pending verification”.</span><Switch label="Require complete evidence for absence" checked={s.requireCleanEvidence} onChange={(requireCleanEvidence) => set({ requireCleanEvidence })} /></div>
+          <div className="flex items-center justify-between gap-4 text-sm"><span>Visitors need security approval before check-in</span><Switch label="Visitors need approval" checked={s.visitorApprovalRequired} onChange={(visitorApprovalRequired) => set({ visitorApprovalRequired })} /></div>
+        </div>
       </Panel>
-      <Panel title="Daily summary">
+</Section>
+      <Section layout="split" title="Daily summary" description="A written summary of the day, in the app and by e-mail.">
+<Panel>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Generate at (local time)" hint="Empty: only on request."><Input type="time" value={s.summaryTime ?? ''} onChange={(e) => set({ summaryTime: e.target.value || null })} /></Field>
           <Field label="E-mail to" hint={me.emailEnabled ? 'Separate addresses with commas.' : 'E-mail is not configured on the server (SMTP_URL); summaries appear in the app.'}><Input value={emails} onChange={(e) => setEmails(e.target.value)} /></Field>
         </div>
       </Panel>
-      <Panel title="Alerts">
+</Section>
+      <Section layout="split" title="Alerts" description="Which situations notify managers.">
+<Panel>
         <div className="grid gap-2 sm:grid-cols-3">
           {Object.entries(s.alerts).map(([key, on]) => (
             <label key={key} className="flex min-h-11 items-center gap-2 text-sm sm:min-h-0">
@@ -346,10 +361,11 @@ function Rules() {
         </div>
         <p className="mt-2 text-xs text-faint">Phone notifications follow each person’s Notifications settings.</p>
       </Panel>
+</Section>
       <ErrorNote error={action.error} />
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-3 lg:pl-[18rem]">
         <Button type="submit" variant="primary" busy={action.busy}>Save rules</Button>
-        {saved && <span role="status" className="text-sm text-muted">Saved.</span>}
+        {saved && <Tag tone="live"><span role="status">Saved</span></Tag>}
       </div>
     </form>
   );
@@ -362,12 +378,14 @@ function BranchRules() {
   const branch = structure.branches.find((b) => b.id === id);
   if (!branch) return null;
   return (
-    <Panel title="Different rules for one branch">
+    <Section layout="split" title="Different rules for one branch" description="Override organisation rules for a single branch.">
+<Panel>
       <div className="space-y-3">
         <Field label="Branch"><Select value={id} onChange={(e) => setId(e.target.value)} className="!w-60">{structure.branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</Select></Field>
         <BranchForm key={branch.id} id={branch.id} overrides={branch.overrides ?? {}} />
       </div>
     </Panel>
+</Section>
   );
 }
 
@@ -413,7 +431,7 @@ function BranchForm({ id, overrides }: { id: string; overrides: Partial<WfSettin
       <ErrorNote error={action.error} />
       <div className="flex items-center gap-3">
         <Button type="submit" busy={action.busy}>Save branch rules</Button>
-        {saved && <span role="status" className="text-sm text-muted">Saved.</span>}
+        {saved && <Tag tone="live"><span role="status">Saved</span></Tag>}
       </div>
     </form>
   );
@@ -429,7 +447,7 @@ function Privacy() {
   );
   return (
     <form
-      className="space-y-4"
+      className="space-y-10"
       onSubmit={(e) => {
         e.preventDefault();
         save({
@@ -452,13 +470,14 @@ function Privacy() {
       <Notice>
         Face templates are biometric personal data. Before switching recognition on, confirm your obligations under the Digital Personal Data Protection Act and its rules with a qualified adviser. These controls help; they do not make a deployment compliant. There is no liveness or anti-spoofing check.
       </Notice>
-      <Panel title="Facial recognition">
+      <Section layout="split" title="Facial recognition" description="Identify employees who have consented.">
+<Panel>
         <label className="flex items-center gap-2 text-sm">
           <Switch label="Facial recognition" checked={s.faceRecognition} disabled={!me.faceRecognitionAvailable} onChange={(faceRecognition) => set({ faceRecognition })} />
           {me.faceRecognitionAvailable ? (s.faceRecognition ? 'On, for employees who consent and are enrolled' : 'Off: people are counted, nobody is identified') : 'Disabled on this server'}
         </label>
         <div className="mt-3 space-y-3">
-          <Field label="Consent notice shown to employees"><textarea className="min-h-28 w-full rounded-md border border-line bg-canvas p-3 text-sm" value={s.consentText} minLength={20} maxLength={5000} onChange={(e) => set({ consentText: e.target.value })} /></Field>
+          <Field label="Consent notice shown to employees"><textarea className="min-h-28 w-full rounded-md border border-line bg-black/30 p-3 text-sm focus:border-accent focus:outline-none focus:ring-4 focus:ring-accent/15" value={s.consentText} minLength={20} maxLength={5000} onChange={(e) => set({ consentText: e.target.value })} /></Field>
           <Field label="Notice version" hint={textChanged ? 'The text changed: give it a new version.' : 'Recorded with each consent.'}><Input required value={s.consentVersion} onChange={(e) => set({ consentVersion: e.target.value })} className="!w-48" /></Field>
         </div>
         <details className="mt-3">
@@ -473,7 +492,9 @@ function Privacy() {
           </div>
         </details>
       </Panel>
-      <Panel title="Learn faces from cameras">
+</Section>
+      <Section layout="split" title="Learn faces from cameras" description="Let cameras collect pictures to improve recognition.">
+<Panel>
         <p className="mb-3 max-w-3xl text-sm text-muted">
           The edge keeps the clearest face pictures, with their face fingerprints, of everyone who crosses an attendance camera: up to the number below for people it does not recognise, and 2 per crossing for employees it does. Unrecognised faces are grouped by person in the Faces tab, where a reviewer names each group; named and confirmed pictures become what that employee is recognised by, so recognition improves as more are confirmed. Pictures are encrypted and every view is logged. Groups nobody names are deleted after the period below. People who are not enrolled will be photographed: put up a notice at the entrance saying so.
         </p>
@@ -486,7 +507,9 @@ function Privacy() {
           <Field label="Keep unnamed groups for (days)" hint="1 to 90."><Input type="number" min={1} max={90} value={s.retention.facesDays} onChange={(e) => set({ retention: { ...s.retention, facesDays: Number(e.target.value) } })} /></Field>
         </div>
       </Panel>
-      <Panel title="Recognise by clothing within a day">
+</Section>
+      <Section layout="split" title="Recognise by clothing within a day" description="Link faceless entries to people already seen that day.">
+<Panel>
         <p className="mb-3 max-w-3xl text-sm text-muted">
           When the entrance camera cannot see a face, the edge still notes the colours of the person's clothing. If someone recognised by face on another camera the same day is wearing nearly identical colours, the faceless entry or exit is linked to them. Only same-day clothing colours are compared, not faces, and similar or uniform clothing can cause wrong or missed links. Linked entries count towards attendance but show as pending verification in Review until someone confirms them.
         </p>
@@ -498,7 +521,9 @@ function Privacy() {
           <Field label="Clothing similarity needed" hint="0.7 to 0.99; higher links fewer entries."><Input type="number" step={0.01} min={0.7} max={0.99} value={s.appearanceThreshold} onChange={(e) => set({ appearanceThreshold: Number(e.target.value) })} /></Field>
         </div>
       </Panel>
-      <Panel title="Retention (days)">
+</Section>
+      <Section layout="split" title="Retention (days)" description="How long each kind of data is kept.">
+<Panel>
         <div className="grid gap-3 sm:grid-cols-5">
           {days('unidentifiedDays', 'Unidentified sightings')}
           {days('eventsDays', 'Entry and exit records')}
@@ -508,10 +533,11 @@ function Privacy() {
         </div>
         <p className="mt-2 text-xs text-faint">Daily attendance records are kept. Face templates are deleted as soon as consent is withdrawn or an employee leaves.</p>
       </Panel>
+</Section>
       <ErrorNote error={action.error} />
-      <div className="flex items-center gap-3">
+      <div className="flex items-center gap-3 lg:pl-[18rem]">
         <Button type="submit" variant="primary" busy={action.busy}>Save privacy settings</Button>
-        {saved && <span role="status" className="text-sm text-muted">Saved.</span>}
+        {saved && <Tag tone="live"><span role="status">Saved</span></Tag>}
       </div>
     </form>
   );
@@ -523,7 +549,7 @@ function HealthPanel() {
   return (
     <Resource state={health}>
       {(h) => (
-        <>
+        <div className="space-y-6">
           <Table
             empty="No sites assigned."
             head={['Site', 'Edge agent', 'Last report', 'Face recognition', 'Templates', 'Queued', 'Dropped']}
@@ -554,7 +580,7 @@ function HealthPanel() {
               ],
             }))}
           />
-        </>
+        </div>
       )}
     </Resource>
   );

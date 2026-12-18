@@ -1,7 +1,7 @@
 /** Reception and security: register, approve, check visitors in and out, print passes. */
 import qrcode from 'qrcode-generator';
 import { useState, type FormEvent } from 'react';
-import { Button, ErrorNote, Field, Input, Segmented, Select, useData, usePoll } from '../../components/ui';
+import { Button, ErrorNote, Field, Input, Segmented, Select, Tag, Toolbar, ToolbarSpacer, useData, usePoll } from '../../components/ui';
 import { Dialog, Resource, Stat, Stats, useAction } from '../../components/wfui';
 import { todayIn, useWf, type Visit } from '../../lib/wf';
 import { EmployeePicker } from './pickers';
@@ -41,14 +41,14 @@ export function VisitorsPage() {
   const shown = view === 'inside' ? visits.filter((v) => v.status === 'checked_in') : view === 'pending' ? visits.filter((v) => v.status === 'pending_approval') : view === 'today' ? visits.filter(isToday) : (history.data?.visits ?? []);
 
   const actions = (v: Visit) => (
-    <div className="flex gap-2">
+    <div className="flex flex-wrap gap-2">
       {v.status === 'pending_approval' && can('visitors.approve') && (
         <>
-          <Button onClick={() => act(v, 'approve')}>Approve</Button>
+          <Button variant="primary" onClick={() => act(v, 'approve')}>Approve</Button>
           <Button variant="danger" onClick={() => act(v, 'reject')}>Reject</Button>
         </>
       )}
-      {can('visitors.manage') && v.status === 'approved' && <Button onClick={() => act(v, 'checkin')}>Check in</Button>}
+      {can('visitors.manage') && v.status === 'approved' && <Button variant="primary" onClick={() => act(v, 'checkin')}>Check in</Button>}
       {can('visitors.manage') && v.status === 'checked_in' && <Button onClick={() => act(v, 'checkout')}>Check out</Button>}
       {can('visitors.manage') && (v.status === 'approved' || v.status === 'checked_in') && <Button variant="ghost" onClick={() => setPass(v)}>Pass</Button>}
       {can('visitors.manage') && (v.status === 'approved' || v.status === 'pending_approval') && <Button variant="ghost" onClick={() => act(v, 'cancel')}>Cancel</Button>}
@@ -65,9 +65,9 @@ export function VisitorsPage() {
       </Stats>
 
       {can('visitors.manage') && (
-        <div className="flex flex-wrap items-end gap-3">
+        <Toolbar className="items-end">
           <form
-            className="flex items-end gap-2"
+            className="flex flex-wrap items-end gap-2"
             onSubmit={(e) => {
               e.preventDefault();
               void action.run(async () => {
@@ -79,18 +79,18 @@ export function VisitorsPage() {
             <Field label="Scan or type a pass code"><Input value={code} onChange={(e) => setCode(e.target.value)} autoComplete="off" maxLength={32} /></Field>
             <Button type="submit" disabled={code.trim().length < 4}>Find pass</Button>
           </form>
-          <span className="flex-1" />
+          <ToolbarSpacer />
           <Button variant="primary" onClick={() => setRegistering(true)}>Register visitor</Button>
-        </div>
+        </Toolbar>
       )}
       <ErrorNote error={action.error} />
       {scanned && <VisitorTable visits={[scanned]} timezone={org.timezone} actions={actions} />}
 
-      <div className="flex flex-wrap items-center gap-3">
+      <Toolbar>
         <Segmented label="Visitor list" value={view} onChange={setView} options={[{ value: 'today', label: 'Today' }, { value: 'inside', label: 'Inside' }, { value: 'pending', label: 'Pending' }, { value: 'history', label: 'History' }]} />
         {view === 'history' && <Input aria-label="Date" type="date" value={date} onChange={(e) => e.target.value && setDate(e.target.value)} className="!w-auto" />}
-        <Input aria-label="Search visitors" placeholder="Name, company or pass" value={q} onChange={(e) => setQ(e.target.value)} className="!w-56" />
-      </div>
+        <Input aria-label="Search visitors" placeholder="Search name, company or pass" value={q} onChange={(e) => setQ(e.target.value)} className="!w-full sm:!w-64" />
+      </Toolbar>
       <Resource state={all}>{() => <VisitorTable visits={shown} timezone={org.timezone} actions={actions} />}</Resource>
 
       {registering && (
@@ -122,7 +122,7 @@ function RegisterForm({ onDone }: { onDone: (v: Visit) => void }) {
       onDone(r.visit);
     });
   };
-  if (!structure.sites.length) return <p className="text-muted">No site is assigned to a branch yet.</p>;
+  if (!structure.sites.length) return <p className="py-4 text-muted">No site is assigned to a branch yet.</p>;
   return (
     <form onSubmit={submit} className="space-y-3">
       <div className="grid gap-3 sm:grid-cols-2">
@@ -159,10 +159,10 @@ function Pass({ visit }: { visit: Visit }) {
     <div className="text-center">
       {/* The pass carries only the random code: no personal data is inside the QR. */}
       <div className="mx-auto max-w-56 rounded-md bg-white" role="img" aria-label={`QR code for pass ${visit.passCode}`} dangerouslySetInnerHTML={{ __html: qrSvg(visit.passCode) }} />
-      <p className="mt-3 text-2xl font-semibold tracking-widest tabular">{visit.passCode}</p>
+      <p className="mt-4 text-3xl font-semibold tracking-widest tabular">{visit.passCode}</p>
       <p className="mt-1">{visit.fullName}</p>
       <p className="text-sm capitalize text-muted">{[visit.category, visit.hostName && `host: ${visit.hostName}`, visit.siteName].filter(Boolean).join(' · ')}</p>
-      {visit.status === 'pending_approval' && <p className="mt-2 text-warn">Waiting for approval: do not hand over yet.</p>}
+      {visit.status === 'pending_approval' && <p className="mt-3"><Tag tone="warn">Waiting for approval: do not hand over yet</Tag></p>}
       <Button className="mt-4" onClick={() => window.print()}>Print</Button>
     </div>
   );

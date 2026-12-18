@@ -1,71 +1,81 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { api } from '../lib/api';
-import { Button, Empty, ErrorNote, Field, formatTime, Input, KIND_LABEL, linkCls, Loading, Notice, PageHeader, Panel, PROTOCOL_LABEL, resolution, StatusLabel, useData, usePoll } from '../components/ui';
+import { Icon } from '../components/icons';
+import { Dialog } from '../components/wfui';
+import { BUTTON_BASE, Button, Empty, ErrorNote, Field, formatTime, Input, KIND_LABEL, linkCls, Loading, Notice, PageHeader, Panel, PROTOCOL_LABEL, resolution, Skeleton, StatusLabel, Tag, useData, usePoll } from '../components/ui';
+
+const primaryLink = `${BUTTON_BASE} bg-accent text-accent-ink font-semibold hover:bg-accent-strong`;
+
+const recordingsLabel = (d: { capabilities?: { replay?: boolean; vendorApi?: { name: string; playback?: boolean } | null } | null; adapterId?: string | null }) =>
+  d.capabilities?.replay ? 'ONVIF' : d.capabilities?.vendorApi?.playback ? PROTOCOL_LABEL[d.capabilities.vendorApi.name === 'dahua-cgi' ? 'dahua' : 'hikvision'] : d.adapterId === 'dahua-compatible' ? 'Dahua API' : 'None';
 
 export function DevicesPage() {
-  const { data, error, loading, refresh } = useData(() => api.devices(), []);
+  const { data, error, loading, reload, refresh } = useData(() => api.devices(), []);
   usePoll(refresh, 30_000);
-  if (loading) return <Loading label="Loading devices" />;
   return (
     <div>
-      <PageHeader title="Devices" description="Cameras and recorders UNOview connects to." actions={<Link to="/discovery" className={linkCls}>Find devices</Link>} />
-      <div className="p-4 sm:p-6">
-        <ErrorNote error={error} />
-        {data && !data.devices.length ? (
-          <Empty icon="devices" title="No devices yet" action={<Link to="/discovery" className={linkCls}>Search the network</Link>}>
-            Add an ONVIF camera or NVR to start.
+      <PageHeader
+        title="Devices"
+        description="Cameras and recorders UNOview connects to."
+        actions={
+          <Link to="/discovery" className={primaryLink}>
+            <Icon name="discovery" className="size-4" />
+            Find devices
+          </Link>
+        }
+      />
+      <div className="space-y-4 px-4 pb-8 sm:px-8">
+        {Boolean(error) && (
+          <div className="space-y-3">
+            <ErrorNote error={error} />
+            <Button onClick={reload}>Try again</Button>
+          </div>
+        )}
+        {loading && !data ? (
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" role="status" aria-label="Loading devices">
+            {[0, 1, 2].map((i) => (
+              <Skeleton key={i} className="h-36 rounded-xl" />
+            ))}
+          </div>
+        ) : data && !data.devices.length ? (
+          <Empty icon="devices" title="No devices yet" action={<Link to="/discovery" className={primaryLink}>Search the network</Link>}>
+            Add an ONVIF camera or NVR and its cameras will show up here.
           </Empty>
         ) : (
-          <>
-          <ul className="divide-y divide-line rounded-lg border border-line bg-panel md:hidden">
+          <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {data?.devices.map((d) => (
               <li key={d.id}>
-                <Link to={`/devices/${d.id}`} className="flex min-h-16 flex-col justify-center gap-0.5 px-4 py-3 active:bg-raised">
-                  <span className="flex items-center justify-between gap-3">
-                    <span className="truncate font-medium">{d.name}</span>
+                <Link to={`/devices/${d.id}`} className="surface lift block h-full rounded-xl p-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="truncate font-semibold">{d.name}</div>
+                      <div className="mt-0.5 truncate text-sm text-muted">{[d.manufacturer, d.model].filter(Boolean).join(' ') || KIND_LABEL[d.kind] || d.kind}</div>
+                    </div>
+                    <Tag>{KIND_LABEL[d.kind] ?? d.kind}</Tag>
+                  </div>
+                  <div className="mt-3">
                     <StatusLabel status={d.status} />
-                  </span>
-                  <span className="truncate text-sm text-muted">
-                    {[KIND_LABEL[d.kind] ?? d.kind, [d.manufacturer, d.model].filter(Boolean).join(' '), d.host].filter(Boolean).join(' · ')}
-                  </span>
+                  </div>
+                  <dl className="mt-3 grid grid-cols-3 gap-2 border-t border-line pt-3 text-sm">
+                    <div className="min-w-0">
+                      <dt className="text-xs text-muted">Address</dt>
+                      <dd className="truncate tabular" title={d.host}>{d.host}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-muted">Channels</dt>
+                      <dd className="tabular">{d.cameraCount}</dd>
+                    </div>
+                    <div className="min-w-0">
+                      <dt className="text-xs text-muted">Recordings</dt>
+                      <dd className="truncate">{recordingsLabel(d)}</dd>
+                    </div>
+                  </dl>
+                  <div className="mt-2 text-xs text-faint">Via {PROTOCOL_LABEL[d.protocol] ?? d.protocol}</div>
                 </Link>
               </li>
             ))}
           </ul>
-          <div className="hidden overflow-x-auto rounded-lg border border-line bg-panel md:block">
-            <table className="w-full text-left text-sm">
-              <thead className="text-xs text-muted">
-                <tr className="border-b border-line">
-                  <th className="px-4 py-2.5 font-medium">Name</th>
-                  <th className="px-4 py-2.5 font-medium">Status</th>
-                  <th className="px-4 py-2.5 font-medium">Type</th>
-                  <th className="px-4 py-2.5 font-medium">Model</th>
-                  <th className="px-4 py-2.5 font-medium">Connected via</th>
-                  <th className="px-4 py-2.5 font-medium">Address</th>
-                  <th className="px-4 py-2.5 font-medium">Channels</th>
-                  <th className="px-4 py-2.5 font-medium">Recordings</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line">
-                {data?.devices.map((d) => (
-                  <tr key={d.id} className="hover:bg-raised/50">
-                    <td className="px-4 py-2.5">
-                      <Link to={`/devices/${d.id}`} className="hover:text-accent">{d.name}</Link>
-                    </td>
-                    <td className="px-4 py-2.5"><StatusLabel status={d.status} /></td>
-                    <td className="px-4 py-2.5 text-muted">{KIND_LABEL[d.kind] ?? d.kind}</td>
-                    <td className="px-4 py-2.5 text-muted">{[d.manufacturer, d.model].filter(Boolean).join(' ')}</td>
-                    <td className="px-4 py-2.5 text-muted">{PROTOCOL_LABEL[d.protocol] ?? d.protocol}</td>
-                    <td className="px-4 py-2.5 tabular text-muted">{d.host}</td>
-                    <td className="px-4 py-2.5 tabular">{d.cameraCount}</td>
-                    <td className="px-4 py-2.5 text-muted">{d.capabilities?.replay ? 'ONVIF' : d.capabilities?.vendorApi?.playback ? PROTOCOL_LABEL[d.capabilities.vendorApi.name === 'dahua-cgi' ? 'dahua' : 'hikvision'] : d.adapterId === 'dahua-compatible' ? 'Dahua API' : 'None'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          </>
         )}
       </div>
     </div>
@@ -99,7 +109,7 @@ export function DeviceDetailPage() {
   };
 
   if (loading && !data) return <Loading label="Loading device" />;
-  if (error || !data) return <div className="p-4 sm:p-6"><ErrorNote error={error} /></div>;
+  if (error || !data) return <div className="space-y-3 p-4 sm:p-6"><ErrorNote error={error} /><Button onClick={reload}>Try again</Button></div>;
   const { device: d, profiles } = data;
   const caps = d.capabilities;
   const cameras = (cams.data?.cameras ?? []).filter((c) => c.deviceId === d.id);
@@ -108,6 +118,12 @@ export function DeviceDetailPage() {
 
   return (
     <div>
+      <div className="px-4 pt-4 sm:px-8">
+        <Link to="/devices" className={linkCls}>
+          <Icon name="arrowLeft" className="mr-1.5 size-4" />
+          All devices
+        </Link>
+      </div>
       <PageHeader
         title={d.name}
         description={[d.manufacturer, d.model, d.firmwareVersion && `firmware ${d.firmwareVersion}`].filter(Boolean).join(', ')}
@@ -130,7 +146,7 @@ export function DeviceDetailPage() {
           </>
         }
       />
-      <div className="space-y-6 p-4 sm:p-6">
+      <div className="space-y-6 px-4 pb-8 sm:px-8">
         <ErrorNote error={actionError} />
         {d.status !== 'online' && d.statusMessage && (
           <Notice>{d.statusMessage}</Notice>
@@ -192,7 +208,8 @@ export function DeviceDetailPage() {
                 <ul className="grid grid-cols-2 gap-x-6 gap-y-1.5 text-sm sm:grid-cols-3">
                   {caps.services.map((s) => (
                     <li key={s.name} className={`flex items-center gap-2 ${s.supported ? '' : 'text-faint'}`} title={s.reason ?? s.path}>
-                      <span aria-hidden>{s.supported ? '✓' : '—'}</span>
+                      <Icon name={s.supported ? 'check' : 'minus'} className={`size-4 ${s.supported ? 'text-live' : 'text-faint'}`} />
+                      <span className="sr-only">{s.supported ? 'Supported:' : 'Not available:'}</span>
                       {serviceLabel(s.name)}
                       {s.version && <span className="text-xs text-faint tabular">{s.version}</span>}
                     </li>
@@ -212,12 +229,13 @@ export function DeviceDetailPage() {
         </div>
 
         <Panel title={`Cameras (${cameras.length})`} flush>
+          {cameras.length === 0 && <p className="px-4 py-6 text-sm text-muted">No cameras found on this device yet. Check the device again to refresh its channels.</p>}
           <ul className="divide-y divide-line">
             {cameras.map((c) => (
               <li key={c.id} className="flex min-h-12 items-center gap-3 px-4 py-2 text-sm">
                 <span className="w-12 text-muted tabular">CH{c.channel}</span>
                 <Link to={`/cameras/${c.id}`} className="flex-1 hover:text-accent">{c.name}</Link>
-                <span className="text-muted">{c.enabled ? '' : 'Disabled'}</span>
+                {!c.enabled && <Tag>Disabled</Tag>}
                 <Link to={`/playback?camera=${c.id}`} className={`${linkCls} ${c.playbackAvailable ? '' : 'hidden'}`}>Playback</Link>
               </li>
             ))}
@@ -290,19 +308,18 @@ function CredentialsDialog({ deviceId, username: initial, onClose, onSaved }: { 
     }
   };
   return (
-    <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/65 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="cred-title">
-      <form onSubmit={submit} className="w-full max-w-sm space-y-4 rounded-lg border border-line bg-panel p-5">
-        <h2 id="cred-title" className="text-lg font-semibold tracking-tight">Change credentials</h2>
+    <Dialog title="Change credentials" onClose={onClose}>
+      <form onSubmit={submit} className="space-y-4">
         <p className="text-sm text-muted">The new credentials are tested against the device before they are saved.</p>
         <Field label="ONVIF username"><Input value={username} onChange={(e) => setUsername(e.target.value)} required /></Field>
         <Field label="Password"><Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" required /></Field>
         <ErrorNote error={error} />
-        <div className="flex justify-end gap-2">
+        <div className="mt-5 flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
           <Button type="submit" variant="primary" busy={busy}>Test and save</Button>
         </div>
       </form>
-    </div>
+    </Dialog>
   );
 }
 
@@ -325,18 +342,17 @@ function ConnectionDialog({ deviceId, rtspPort, channels, onClose, onSaved }: { 
     }
   };
   return (
-    <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/65 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="conn-title">
-      <form onSubmit={submit} className="w-full max-w-sm space-y-4 rounded-lg border border-line bg-panel p-5">
-        <h2 id="conn-title" className="text-lg font-semibold tracking-tight">Connection settings</h2>
+    <Dialog title="Connection settings" onClose={onClose}>
+      <form onSubmit={submit} className="space-y-4">
         <p className="text-sm text-muted">Live and recorded video are read from the recorder&apos;s RTSP port. Open streams reconnect with the new settings.</p>
         <Field label="RTSP port" hint="CP Plus / Dahua and Hikvision default to 554"><Input inputMode="numeric" value={port} onChange={(e) => setPort(e.target.value.replace(/\D/g, ''))} required /></Field>
         <Field label="Channels" hint="Blank = use the number the recorder reports"><Input inputMode="numeric" value={ch} onChange={(e) => setCh(e.target.value.replace(/\D/g, ''))} placeholder="Auto" /></Field>
         <ErrorNote error={error} />
-        <div className="flex justify-end gap-2">
+        <div className="mt-5 flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
           <Button type="submit" variant="primary" busy={busy}>Save and reconnect</Button>
         </div>
       </form>
-    </div>
+    </Dialog>
   );
 }

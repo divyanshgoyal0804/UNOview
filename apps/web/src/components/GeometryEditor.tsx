@@ -174,7 +174,7 @@ export function GeometryEditor({ cameraId, value, onChange, lineOnly = false }: 
 
   return (
     <div>
-      <div className="mb-3 flex flex-wrap items-center gap-3">
+      <div className="glass mb-3 flex flex-wrap items-center gap-3 rounded-xl px-2.5 py-2">
         {!lineOnly && <Segmented<Tool>
           label="Drawing tool"
           value={tool}
@@ -187,7 +187,7 @@ export function GeometryEditor({ cameraId, value, onChange, lineOnly = false }: 
         <p className="min-w-0 flex-1 text-sm text-muted" role="status">{hint}</p>
       </div>
 
-      <div ref={box} className="relative w-full select-none overflow-hidden rounded-lg border border-line bg-black" style={{ aspectRatio: String(aspect) }}>
+      <div ref={box} className="relative w-full select-none overflow-hidden rounded-2xl border border-line bg-black" style={{ aspectRatio: String(aspect) }}>
         {cameraId && frame !== 'failed' && (
           <img
             key={nonce}
@@ -204,7 +204,7 @@ export function GeometryEditor({ cameraId, value, onChange, lineOnly = false }: 
           />
         )}
         {frame === 'failed' && (
-          <div className="absolute inset-0 flex items-center justify-center bg-[repeating-linear-gradient(45deg,#0a0c0f_0_12px,#101318_12px_24px)] px-6 text-center text-sm text-muted">
+          <div className="absolute inset-0 flex items-center justify-center bg-[repeating-linear-gradient(45deg,var(--color-canvas)_0_12px,var(--color-panel)_12px_24px)] px-6 text-center text-sm text-muted">
             {cameraId ? 'The camera did not return a picture. You can still draw on this blank frame.' : 'Choose a camera to draw on its picture, or draw on this blank frame.'}
           </div>
         )}
@@ -225,7 +225,7 @@ export function GeometryEditor({ cameraId, value, onChange, lineOnly = false }: 
               {draft.closed ? (
                 <>
                   <polygon points={polyStr} fill="none" stroke="rgb(0 0 0 / .65)" strokeWidth="6" strokeLinejoin="round" />
-                  <polygon points={polyStr} fill="rgb(142 157 255 / .24)" stroke={stroke} strokeWidth="2.5" strokeLinejoin="round" />
+                  <polygon points={polyStr} fill="rgb(79 208 255 / .22)" stroke={stroke} strokeWidth="2.5" strokeLinejoin="round" />
                 </>
               ) : (
                 <>
@@ -254,7 +254,7 @@ export function GeometryEditor({ cameraId, value, onChange, lineOnly = false }: 
         </svg>
       </div>
 
-      <div className="mt-3 flex flex-wrap items-center gap-2">
+      <div className="glass mt-3 flex flex-wrap items-center gap-2 rounded-xl px-2.5 py-2">
         {tool === 'zone' ? (
           <>
             <Button onClick={finishZone} disabled={draft.closed || draft.zone.length < 3}>

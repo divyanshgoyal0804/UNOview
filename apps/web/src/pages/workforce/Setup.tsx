@@ -1,6 +1,6 @@
 /** Departments (with today's attendance) and shifts, holidays and leave. */
 import { useState, type FormEvent } from 'react';
-import { Button, ErrorNote, Field, Input, Panel, Select, useData } from '../../components/ui';
+import { Button, ErrorNote, Field, Input, Panel, Section, Select, Tag, Toolbar, useData } from '../../components/ui';
 import { Resource, Table, useAction } from '../../components/wfui';
 import { todayIn, useWf, WEEKDAYS, type Analytics, type Shift } from '../../lib/wf';
 import { EmployeePicker } from './pickers';
@@ -18,10 +18,12 @@ export function DepartmentsPage() {
   return (
     <>
       {(can('config.manage') || can('employees.manage')) && (
-        <form onSubmit={add} className="flex items-end gap-3">
-          <Field label="New department"><Input required maxLength={120} value={name} onChange={(e) => setName(e.target.value)} /></Field>
-          <Button type="submit" variant="primary" busy={action.busy}>Add</Button>
-        </form>
+        <Toolbar className="items-end">
+          <form onSubmit={add} className="flex flex-wrap items-end gap-3">
+            <Field label="New department"><Input required maxLength={120} value={name} onChange={(e) => setName(e.target.value)} /></Field>
+            <Button type="submit" variant="primary" busy={action.busy}>Add department</Button>
+          </form>
+        </Toolbar>
       )}
       <ErrorNote error={action.error} />
       <Table
@@ -37,7 +39,7 @@ export function DepartmentsPage() {
               <span className="tabular">{s?.present ?? 0}</span>,
               <span className="tabular">{s?.late ?? 0}</span>,
               <span className="tabular">{s?.absent ?? 0}</span>,
-              <span className="tabular">{s?.percentage === null || s?.percentage === undefined ? '—' : `${s.percentage}%`}</span>,
+              s?.percentage === null || s?.percentage === undefined ? <span className="text-muted">—</span> : <Tag tone={s.percentage >= 90 ? 'live' : s.percentage >= 70 ? 'warn' : 'off'} className="tabular">{s.percentage}%</Tag>,
               ...(can('config.manage')
                 ? [<Button variant="ghost" onClick={() => window.confirm(`Delete ${d.name}? Employees keep their records without a department.`) && void action.run(async () => (await api.del(`/departments/${d.id}`), reloadStructure()))}>Delete</Button>]
                 : []),
@@ -71,7 +73,8 @@ export function ShiftsPage() {
   );
 
   return (
-    <>
+    <div className="space-y-10">
+      <Section title="Shifts" description="Working hours that lateness, early leave and overtime are calculated from.">
       <Table
         empty="No shifts yet. Without a shift, presence is recorded but lateness is not."
         head={['Shift', 'Hours', 'Grace in / out', 'Break', 'Expected', 'Days', '']}
@@ -91,9 +94,10 @@ export function ShiftsPage() {
           ],
         }))}
       />
+      </Section>
       <Panel title={editing ? 'Edit shift' : 'New shift'}>
         <form onSubmit={save} className="space-y-3">
-          <div className="grid gap-3 sm:grid-cols-4">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <Field label="Name"><Input required value={form.name} maxLength={120} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
             <Field label="Starts"><Input type="time" required value={form.startTime} onChange={(e) => setForm({ ...form, startTime: e.target.value })} /></Field>
             <Field label="Ends" hint="Earlier than the start means overnight."><Input type="time" required value={form.endTime} onChange={(e) => setForm({ ...form, endTime: e.target.value })} /></Field>
@@ -103,7 +107,7 @@ export function ShiftsPage() {
             {num('breakMin', 'Unpaid break (min)')}
             {num('halfDayMin', 'Half day below (min)')}
           </div>
-          <div className="flex flex-wrap gap-4">
+          <div className="flex flex-wrap gap-x-5 gap-y-1">
             {WEEKDAYS.map((d, i) => (
               <label key={d} className="flex min-h-11 items-center gap-1.5 text-sm sm:min-h-0">
                 <input type="checkbox" checked={form.workingDays.includes(i)} onChange={(e) => setForm({ ...form, workingDays: e.target.checked ? [...form.workingDays, i].sort() : form.workingDays.filter((x) => x !== i) })} />
@@ -112,7 +116,7 @@ export function ShiftsPage() {
             ))}
           </div>
           <ErrorNote error={action.error} />
-          <div className="flex gap-3">
+          <div className="flex gap-3 pt-1">
             <Button type="submit" variant="primary" busy={action.busy}>{editing ? 'Save shift' : 'Create shift'}</Button>
             {editing && <Button variant="ghost" onClick={() => (setEditing(null), setForm(BLANK))}>Cancel</Button>}
           </div>
@@ -120,7 +124,7 @@ export function ShiftsPage() {
       </Panel>
       <Holidays />
       <Leaves key={branchId} />
-    </>
+    </div>
   );
 }
 
@@ -149,11 +153,11 @@ function Holidays() {
       <ul className="divide-y divide-line text-sm">
         {structure.holidays.map((h) => (
           <li key={h.id} className="flex items-center justify-between gap-3 py-1.5">
-            <span><span className="tabular">{h.date}</span> · {h.name} <span className="text-muted">{structure.branches.find((b) => b.id === h.branchId)?.name ?? 'All branches'}</span></span>
+            <span className="flex flex-wrap items-center gap-x-3 gap-y-1"><span className="tabular">{h.date}</span><span className="font-medium">{h.name}</span><Tag>{structure.branches.find((b) => b.id === h.branchId)?.name ?? 'All branches'}</Tag></span>
             <Button variant="ghost" onClick={() => void action.run(async () => (await api.del(`/holidays/${h.id}`), reloadStructure()))}>Remove</Button>
           </li>
         ))}
-        {!structure.holidays.length && <li className="py-1.5 text-muted">No holidays defined.</li>}
+        {!structure.holidays.length && <li className="py-3 text-muted">No holidays defined. Add one above and it counts as a day off for the branches it applies to.</li>}
       </ul>
     </Panel>
   );
@@ -196,11 +200,11 @@ function Leaves() {
           <ul className="divide-y divide-line text-sm">
             {d.leaves.map((l) => (
               <li key={l.id} className="flex items-center justify-between gap-3 py-1.5">
-                <span>{l.fullName} · <span className="tabular">{l.from} to {l.to}</span> · {l.type}{l.status === 'cancelled' ? ' (cancelled)' : ''}</span>
+                <span className="flex flex-wrap items-center gap-x-3 gap-y-1"><span className="font-medium">{l.fullName}</span><span className="tabular">{l.from} to {l.to}</span><Tag>{l.type}</Tag>{l.status === 'cancelled' && <Tag tone="off">Cancelled</Tag>}</span>
                 {l.status === 'approved' && <Button variant="ghost" onClick={() => void action.run(async () => (await api.del(`/leaves/${l.id}`), leaves.reload()))}>Cancel</Button>}
               </li>
             ))}
-            {!d.leaves.length && <li className="py-1.5 text-muted">No leave recorded.</li>}
+            {!d.leaves.length && <li className="py-3 text-muted">No leave recorded.</li>}
           </ul>
         )}
       </Resource>

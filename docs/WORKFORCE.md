@@ -153,6 +153,11 @@ Each site shows **Live / Partly live / Not live / Manual only** with the last up
     someone else ("Not the same person", which also records that those people differ), merge two groups
     of one person, or delete a group. Naming needs an **active employee with active consent** (record a
     Google Form or paper consent as *recorded* with the form reference); it switches them to face attendance.
+  * A group of someone who is not an employee (courier, cleaner, contractor, regular visitor) can be
+    **labelled** ("Label as…", kind visitor/contractor/other). Labelled groups leave the "To review" queue,
+    keep collecting pictures from the cameras, and are kept past `facesDays` retention, limited to their 100
+    most recent pictures. Merging keeps the label (two different labels cannot be merged); naming a labelled
+    group as an employee still works.
   * Named pictures, plus pictures from confident matches (score ≥ max(accept threshold + 0.15, 0.6)), are
     the employee's *confirmed camera samples*. Each edge receives up to 40 varied samples per employee
     (near-duplicates skipped) and matches a face against all of them, so recognition learns the real
@@ -206,7 +211,7 @@ answer 404. `O` = `/orgs/:orgId`.
 | Self | `GET O/self` · `GET O/self/attendance` · `POST/DELETE O/self/consent` · `POST O/self/corrections` |
 | Visitors | `GET/POST O/visits` · `POST O/visits/pass` · `POST O/visits/:id/{approve,reject,checkin,checkout,cancel}` · `GET O/hosts` |
 | Sightings | `GET O/events?filter=all\|pending\|unidentified` · `POST O/events/:id/review` · `GET O/events/:id/faces/:seq` (JPEG, audited) · `DELETE O/events/:id/faces` |
-| Faces | `GET O/faces/groups?branchId&limit&offset` · `GET/DELETE O/faces/groups/:id` · `POST O/faces/groups/:id/{assign,split,merge}` · `GET O/faces/samples/:id/image` (JPEG, audited) · `POST O/faces/samples/:id/{confirm,reject}` · `GET O/employees/:id/face-samples` |
+| Faces | `GET O/faces/groups?branchId&limit&offset` · `GET/DELETE O/faces/groups/:id` · `POST O/faces/groups/:id/{assign,split,merge}` · `POST/DELETE O/faces/groups/:id/label` (`labelled=all|labelled|unlabelled` on the list) · `GET O/faces/samples/:id/image` (JPEG, audited) · `POST O/faces/samples/:id/{confirm,reject}` · `GET O/employees/:id/face-samples` |
 | Occupancy | `GET O/occupancy` · `GET O/occupancy/history` · `POST O/occupancy/corrections` · `POST O/occupancy/mark-left` |
 | Analytics, reports | `GET O/overview` · `GET O/analytics` · `GET/POST O/reports` · `GET O/reports/:id` · `GET O/reports/:id/download?format=csv\|xlsx\|txt` |
 | Operations | `GET O/health` · `GET O/notifications` · `POST O/notifications/read` |

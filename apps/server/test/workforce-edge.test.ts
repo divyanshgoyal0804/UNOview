@@ -131,7 +131,9 @@ describe('edge to central', () => {
   });
 
   it('with capture on, a stranger walking in arrives with face pictures and fingerprints, put into a group', async () => {
-    await w.admin('PATCH', w.url(''), { settings: { captureUnknownFaces: true, unknownFaceShots: 5 } });
+    // The synthetic stranger looks exactly like the employee who walked in earlier (same colours), so clothing
+    // linking would rightly attribute this entry to them; switch it off to test the stranger path itself.
+    await w.admin('PATCH', w.url(''), { settings: { captureUnknownFaces: true, unknownFaceShots: 5, appearanceLinking: false } });
     await new Promise((r) => setTimeout(r, 800)); // config reaches the real agent
     stranger = true;
     await walk(w.cameras.entry, Date.parse(w.at('10:00')));

@@ -9,7 +9,7 @@ export function Toasts() {
   const { toasts, dismissToast } = useAlerts();
   if (!toasts.length) return null;
   return (
-    <div className="pointer-events-none fixed inset-x-3 top-3 z-50 flex flex-col gap-2 sm:inset-x-auto sm:right-4 sm:top-4 sm:w-[24rem]" aria-label="New alerts">
+    <div className="pointer-events-none fixed inset-x-3 top-16 z-50 flex flex-col gap-2 sm:inset-x-auto sm:right-4 sm:top-[4.5rem] sm:w-[24rem]" aria-label="New alerts">
       {toasts.map((t) => (
         <ToastCard key={t.id} toast={t} onDismiss={() => dismissToast(t.id)} />
       ))}
@@ -23,9 +23,9 @@ function ToastCard({ toast, onDismiss }: { toast: Toast; onDismiss: () => void }
   return (
     <div
       role={critical ? 'alert' : 'status'}
-      className={`sheet-in pointer-events-auto flex overflow-hidden rounded-lg border bg-panel shadow-pop ${critical ? 'border-alert/60' : 'border-line-strong'}`}
+      className={`sheet-in glass-strong pointer-events-auto flex overflow-hidden rounded-2xl ${critical ? 'shadow-[inset_0_0_0_1px_var(--color-alert),0_0_30px_-8px_var(--color-alert)]' : ''}`}
     >
-      <Link to={`/alerts/${a.id}`} onClick={onDismiss} className="flex min-w-0 flex-1 gap-3 p-3 hover:bg-raised/60">
+      <Link to={`/alerts/${a.id}`} onClick={onDismiss} className="flex min-w-0 flex-1 gap-3 p-3 hover:bg-white/[0.05]">
         {a.hasSnapshot ? (
           <img src={api.alertSnapshotUrl(a.id)} alt="" className="size-16 shrink-0 rounded-md bg-black object-cover" />
         ) : (
@@ -41,7 +41,7 @@ function ToastCard({ toast, onDismiss }: { toast: Toast; onDismiss: () => void }
           </span>
         </span>
       </Link>
-      <button type="button" onClick={onDismiss} aria-label="Dismiss alert" className="flex w-11 shrink-0 items-center justify-center text-muted hover:bg-raised hover:text-ink">
+      <button type="button" onClick={onDismiss} aria-label="Dismiss alert" className="flex w-11 shrink-0 items-center justify-center text-muted hover:bg-white/[0.08] hover:text-ink">
         <Icon name="x" className="size-4" />
       </button>
     </div>

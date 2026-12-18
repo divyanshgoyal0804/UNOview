@@ -321,13 +321,18 @@ export interface WfFaceGroup {
   size: number;
   coverSampleId: string | null;
   cameras: string[];
+  label: string | null;
+  labelKind: WfFaceLabelKind | null;
   firstSeen: string;
   lastSeen: string;
   suggestion: WfFaceSuggestion | null;
 }
+export type WfFaceLabelKind = 'visitor' | 'contractor' | 'other';
 export interface WfFaceGroupDetail {
   id: string;
   size: number;
+  label: string | null;
+  labelKind: WfFaceLabelKind | null;
   suggestion: WfFaceSuggestion | null;
   samples: { id: string; capturedAt: string; cameraName: string | null; quality: number }[];
 }
@@ -436,6 +441,18 @@ export function duration(sec: number | null | undefined): string {
 export function clock(iso: string | null | undefined, timeZone?: string): string {
   if (!iso) return '—';
   return new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false, ...(timeZone && { timeZone }) });
+}
+
+/** "18 Dec 09:12" in the organisation's timezone (24-hour, day and month always shown). */
+const dayOf = (iso: string, timeZone?: string) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...(timeZone && { timeZone }) });
+export function dayTime(iso: string, timeZone?: string): string {
+  return `${dayOf(iso, timeZone)} ${clock(iso, timeZone)}`;
+}
+
+/** "Seen 18 Dec 09:12 → 14:32" on one day, "Seen 16 Dec 10:05 → 18 Dec 14:32" across days. */
+export function seenRange(first: string, last: string, timeZone?: string): string {
+  const sameDay = dayOf(first, timeZone) === dayOf(last, timeZone);
+  return `Seen ${dayTime(first, timeZone)} → ${sameDay ? clock(last, timeZone) : dayTime(last, timeZone)}`;
 }
 
 export function todayIn(timeZone: string, now = new Date()): string {

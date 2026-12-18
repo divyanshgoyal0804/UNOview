@@ -4,6 +4,8 @@
 export const MATCHED_SHOTS = 2;
 /** Camera samples per employee sent to an edge. */
 export const MAX_SAMPLES_PER_EMPLOYEE = 40;
+/** A labelled group (a known non-employee) keeps this many of its most recent pictures. */
+export const MAX_LABELLED_SAMPLES = 100;
 /** Camera samples per site config, all employees together (the edge accepts at most 20000). */
 export const MAX_SAMPLES_TOTAL = 20000;
 /** Bytes of samples in one edge config. The edge socket refuses messages over 8 MiB, which would disconnect the site. */

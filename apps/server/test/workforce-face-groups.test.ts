@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { MAX_LABELLED_SAMPLES } from '../src/modules/workforce/face-groups.js';
 import { loadOrg } from '../src/modules/workforce/org.js';
 import { createWorld, fp, picture, waitFor, type World } from './workforce-helpers.js';
 
@@ -252,5 +253,104 @@ describe('learnt samples on the edge, consent and retention', () => {
     expect(w.edge.configs.length).toBe(before);
     await crossing([fp(981)], { identity: 'matched', employeeId: emp, score: 0.9 });
     await waitFor(() => w.edge.configs.length > before);
+  });
+});
+
+describe('labelled groups (people who are not employees)', () => {
+  const label = (id: string, body: unknown) => w.admin('POST', g(`/${id}/label`), body);
+  const ids = async (q: string) => ((await w.admin('GET', g(`?labelled=${q}&limit=200`))).body.groups as { id: string }[]).map((x) => x.id);
+
+  it('labels a group, lists it under Labelled only, and clears it again', async () => {
+    const group = await groupOf(await crossing([fp(1100), fp(1100, 1)]));
+    const res = await label(group, { label: '  Courier Raj ', kind: 'contractor' });
+    expect(res.status).toBe(200);
+    expect(await ids('unlabelled')).not.toContain(group);
+    expect(await ids('labelled')).toContain(group);
+    expect(await ids('all')).toContain(group);
+    const def = (await w.admin('GET', g())).body.groups.map((x: { id: string }) => x.id);
+    expect(def).not.toContain(group);
+    const listed = (await w.admin('GET', g('?labelled=labelled'))).body;
+    expect(listed.groups.find((x: { id: string }) => x.id === group)).toMatchObject({ label: 'Courier Raj', labelKind: 'contractor' });
+    expect(listed.total).toBe(listed.groups.length);
+    expect((await w.admin('GET', g(`/${group}`))).body).toMatchObject({ label: 'Courier Raj', labelKind: 'contractor' });
+    expect((await db().query("SELECT 1 FROM audit_log WHERE action = 'wf.face_group_labelled' AND target = $1", [group])).rows).toHaveLength(1);
+
+    expect((await w.admin('DELETE', g(`/${group}/label`))).status).toBe(200);
+    expect(await ids('unlabelled')).toContain(group);
+    expect(await ids('labelled')).not.toContain(group);
+    expect((await w.admin('GET', g(`/${group}`))).body).toMatchObject({ label: null, labelKind: null });
+    expect((await db().query("SELECT 1 FROM audit_log WHERE action = 'wf.face_group_unlabelled' AND target = $1", [group])).rows).toHaveLength(1);
+  });
+
+  it('validates the label and kind', async () => {
+    const group = await groupOf(await crossing([fp(1110)]));
+    expect((await label(group, { label: '   ', kind: 'visitor' })).status).toBe(400);
+    expect((await label(group, { label: 'x'.repeat(81), kind: 'visitor' })).status).toBe(400);
+    expect((await label(group, { label: 'Ok', kind: 'employee' })).status).toBe(400);
+    expect((await label(group, { label: 'Ok' })).status).toBe(400);
+  });
+
+  it('retention keeps a labelled group and its pictures, but deletes an unlabelled one', async () => {
+    const kept = await crossing([fp(1120)]);
+    const lost = await crossing([fp(1121)]);
+    const keptGroup = await groupOf(kept);
+    await label(keptGroup, { label: 'Cleaner', kind: 'other' });
+    await db().query("UPDATE wf_face_samples SET captured_at = now() - interval '30 days' WHERE event_id = ANY($1)", [[kept, lost]]);
+    await w.s.built.ctx.workforce.jobs.purge(await loadOrg(db(), w.orgId));
+    expect((await db().query('SELECT 1 FROM wf_face_samples WHERE event_id = $1', [kept])).rows).toHaveLength(1);
+    expect((await db().query('SELECT 1 FROM wf_face_clusters WHERE id = $1', [keptGroup])).rows).toHaveLength(1);
+    expect((await db().query('SELECT 1 FROM wf_face_samples WHERE event_id = $1', [lost])).rows).toHaveLength(0);
+  });
+
+  it('a labelled group keeps only its most recent samples', async () => {
+    const ev = await crossing([fp(1130)]);
+    const group = await groupOf(ev);
+    await label(group, { label: 'Regular visitor', kind: 'visitor' });
+    const extra = MAX_LABELLED_SAMPLES + 2;
+    await db().query(
+      `INSERT INTO wf_face_samples (org_id, branch_id, site_id, camera_id, event_id, seq, captured_at, image_enc, vector_enc, model, quality, cluster_id)
+       SELECT org_id, branch_id, site_id, camera_id, gen_random_uuid(), 0, now() - (i || ' minutes')::interval, image_enc, vector_enc, model, quality, cluster_id
+       FROM wf_face_samples, generate_series(1, $2::int) i WHERE event_id = $1`,
+      [ev, extra],
+    );
+    await w.s.built.ctx.workforce.jobs.purge(await loadOrg(db(), w.orgId));
+    const rows = (await db().query('SELECT event_id, captured_at FROM wf_face_samples WHERE cluster_id = $1 ORDER BY captured_at DESC', [group])).rows;
+    expect(rows).toHaveLength(MAX_LABELLED_SAMPLES);
+    expect(rows[0].event_id).toBe(ev);
+    expect((await w.admin('GET', g(`/${group}`))).body.size).toBe(MAX_LABELLED_SAMPLES);
+  });
+
+  it('merging keeps a label, and refuses two different ones', async () => {
+    const a = await groupOf(await crossing([fp(1140)]));
+    const b = await groupOf(await crossing([fp(1141)]));
+    const c = await groupOf(await crossing([fp(1142)]));
+    const d = await groupOf(await crossing([fp(1143)]));
+    await label(b, { label: 'Courier', kind: 'contractor' });
+    expect((await w.admin('POST', g(`/${a}/merge`), { groupIds: [b] })).status).toBe(200); // target had none: takes the source's
+    expect((await w.admin('GET', g(`/${a}`))).body).toMatchObject({ label: 'Courier', labelKind: 'contractor' });
+    await label(c, { label: 'Cleaner', kind: 'other' });
+    expect((await w.admin('POST', g(`/${c}/merge`), { groupIds: [d] })).status).toBe(200); // target keeps its own
+    expect((await w.admin('GET', g(`/${c}`))).body.label).toBe('Cleaner');
+    const refused = await w.admin('POST', g(`/${a}/merge`), { groupIds: [c] });
+    expect(refused.status).toBe(409);
+    expect(refused.body.error.message).toMatch(/different labels/);
+  });
+
+  it('naming a labelled group as an employee still works', async () => {
+    const emp = await w.employee('LB1');
+    await w.admin('POST', w.url(`/employees/${emp}/consent`), { version: '2026-01', reference: 'Google Form #31' });
+    const ev = await crossing([fp(1150)]);
+    const group = await groupOf(ev);
+    await label(group, { label: 'Temp', kind: 'other' });
+    expect((await w.admin('POST', g(`/${group}/assign`), { employeeId: emp })).status).toBe(200);
+    expect((await db().query('SELECT employee_id FROM wf_face_samples WHERE event_id = $1', [ev])).rows[0].employee_id).toBe(emp);
+  });
+
+  it('needs events.review', async () => {
+    const group = await groupOf(await crossing([fp(1160)]));
+    const guard = await w.user('fg-guard2', 'security_guard');
+    expect((await guard('POST', g(`/${group}/label`), { label: 'X', kind: 'other' })).status).toBe(403);
+    expect((await guard('DELETE', g(`/${group}/label`))).status).toBe(403);
+    expect((await guard('GET', g('?labelled=all'))).status).toBe(403);
   });
 });

@@ -1,7 +1,7 @@
 /** Workforce Intelligence shell: organisation and branch pickers, section tabs and notifications. */
 import { useState, type FormEvent } from 'react';
-import { NavLink, Navigate, Route, Routes } from 'react-router';
-import { Button, CountBadge, Empty, ErrorNote, Field, Input, Loading, PageHeader, toolbarSelectCls, useData, usePoll } from '../../components/ui';
+import { Navigate, Route, Routes } from 'react-router';
+import { Button, CountBadge, Empty, ErrorNote, Field, Input, Loading, PageHeader, Skeleton, SubNav, Tag, toolbarSelectCls, Toolbar, useData, usePoll } from '../../components/ui';
 import { Dialog, useAction } from '../../components/wfui';
 import { request } from '../../lib/api';
 import { tabsFor, WfContext, wfClient, type Structure, type WfMe, type WfNotification, type WfOrg } from '../../lib/wf';
@@ -22,8 +22,8 @@ export function WorkforceLayout() {
   const me = useData(() => request<WfMe>('GET', '/api/wf/me'), []);
   const [orgId, setOrgId] = useState(() => localStorage.getItem(ORG_KEY) ?? '');
 
-  if (me.error) return <div className="p-4 sm:p-6"><ErrorNote error={me.error} /></div>;
-  if (!me.data) return <Loading />;
+  if (me.error) return <div className="space-y-3 px-4 py-6 sm:px-8"><ErrorNote error={me.error} /><Button onClick={me.reload}>Try again</Button></div>;
+  if (!me.data) return <Loading label="Loading workforce" />;
   const org = me.data.orgs.find((o) => o.id === orgId) ?? me.data.orgs[0];
   if (!org) {
     return (
@@ -51,7 +51,7 @@ function CreateOrganisation({ onCreated }: { onCreated: () => void }) {
     });
   };
   return (
-    <form onSubmit={submit} className="mx-auto max-w-md space-y-4 p-4 sm:p-6">
+    <form onSubmit={submit} className="mx-auto max-w-md space-y-4 px-4 py-4 sm:px-6">
       <p className="text-muted">Create the first organisation, then add branches, assign sites to them and set up attendance cameras under Settings.</p>
       <Field label="Organisation name">
         <Input value={name} onChange={(e) => setName(e.target.value)} required maxLength={120} />
@@ -71,8 +71,18 @@ function OrgView({ me, org, onSelect, onOrgsChanged }: { me: WfMe; org: WfOrg; o
   const [showNotifications, setShowNotifications] = useState(false);
   const [adding, setAdding] = useState(false);
 
-  if (structure.error) return <div className="p-4 sm:p-6"><ErrorNote error={structure.error} /></div>;
-  if (!structure.data) return <Loading />;
+  if (structure.error) return <div className="space-y-3 px-4 py-6 sm:px-8"><ErrorNote error={structure.error} /><Button onClick={structure.reload}>Try again</Button></div>;
+  if (!structure.data) {
+    return (
+      <div className="space-y-4 px-4 py-8 sm:px-8" role="status" aria-label="Loading workforce">
+        <Skeleton className="h-9 w-72 rounded-lg" />
+        <Skeleton className="h-10 w-full max-w-xl rounded-xl" />
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          {Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-24 rounded-xl" />)}
+        </div>
+      </div>
+    );
+  }
   const tabs = tabsFor(org);
   const unread = notifications.data?.notifications.filter((n) => !n.read).length ?? 0;
   const state = {
@@ -89,9 +99,9 @@ function OrgView({ me, org, onSelect, onOrgsChanged }: { me: WfMe; org: WfOrg; o
     <WfContext.Provider value={state}>
       <PageHeader
         title="Workforce Intelligence"
-        description={org.name}
+        description={`${org.name} · people, attendance and occupancy from your cameras.`}
         actions={
-          <>
+          <Toolbar>
             {me.orgs.length > 1 && (
               <select aria-label="Organisation" className={toolbarSelectCls} value={org.id} onChange={(e) => onSelect(e.target.value)}>
                 {me.orgs.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
@@ -108,25 +118,15 @@ function OrgView({ me, org, onSelect, onOrgsChanged }: { me: WfMe; org: WfOrg; o
               Notifications
               <CountBadge count={unread} />
             </Button>
-          </>
+          </Toolbar>
         }
       />
-      <nav aria-label="Workforce sections" className="overflow-x-auto border-b border-line px-4 sm:px-6">
-        <ul className="flex gap-1">
-          {tabs.map((t) => (
-            <li key={t.path}>
-              <NavLink
-                to={t.path ? `/workforce/${t.path}` : '/workforce'}
-                end={!t.path}
-                className={({ isActive }) => `flex h-11 items-center whitespace-nowrap border-b-2 px-3 text-sm font-medium ${isActive ? 'border-accent text-ink' : 'border-transparent text-muted hover:text-ink'}`}
-              >
-                {t.label}
-              </NavLink>
-            </li>
-          ))}
-        </ul>
-      </nav>
-      <div className="space-y-5 p-4 sm:p-6" key={branchId}>
+      {tabs.length > 0 && (
+        <div className="px-4 pb-4 sm:px-8">
+          <SubNav label="Workforce sections" items={tabs.map((t) => ({ to: t.path ? `/workforce/${t.path}` : '/workforce', label: t.label, end: !t.path }))} />
+        </div>
+      )}
+      <div className="space-y-6 px-4 pb-8 sm:px-8" key={branchId}>
         {!tabs.length ? (
           <Empty icon="settings" title="Nothing to show">Your account has no workforce access and no employee record yet.</Empty>
         ) : (
@@ -157,13 +157,13 @@ function OrgView({ me, org, onSelect, onOrgsChanged }: { me: WfMe; org: WfOrg; o
           }}
         >
           {!notifications.data?.notifications.length ? (
-            <p className="text-muted">Nothing has needed your attention.</p>
+            <p className="py-6 text-center text-muted">Nothing has needed your attention.</p>
           ) : (
             <ul className="divide-y divide-line">
               {notifications.data.notifications.map((n) => (
                 <li key={n.id} className="py-3">
                   <div className="flex justify-between gap-3">
-                    <span className={n.read ? 'font-medium' : 'font-semibold text-accent'}>{n.title}</span>
+                    <span className="flex items-center gap-2 font-medium">{n.title}{!n.read && <Tag tone="accent">New</Tag>}</span>
                     <span className="shrink-0 text-xs text-faint tabular">{new Date(n.createdAt).toLocaleString()}</span>
                   </div>
                   <p className="mt-1 whitespace-pre-line text-sm text-muted">{n.body}</p>

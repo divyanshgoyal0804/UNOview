@@ -236,4 +236,12 @@ describe('grouping faces from the cameras', () => {
     await waitFor(async () => (await rows(id)).length === 2);
     expect((await rows(id)).map((r) => r.landmarks)).toEqual([pts, pts]);
   });
+
+  it('a picture with unusable landmarks is still stored (without landmarks), never dropping the set', async () => {
+    const good = [[50, 60], [110, 60], [80, 90], [58, 120], [102, 120]];
+    const far = [[-1500, 20], [110, 60], [80, 90], [58, 120], [102, 120]];
+    const id = await send({ vectors: [fp(61), fp(61, 1)], landmarks: [good, far] }, 2);
+    await waitFor(async () => (await rows(id)).length === 2);
+    expect((await rows(id)).map((r) => r.landmarks)).toEqual([good, null]);
+  });
 });

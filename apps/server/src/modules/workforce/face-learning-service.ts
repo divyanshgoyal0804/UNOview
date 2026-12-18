@@ -12,9 +12,16 @@ import { badRequest, conflict, notFound } from '../../lib/errors.js';
 import { inBranch, type Access } from './access.js';
 import type { BiometricService } from './biometric-service.js';
 import type { WorkforceConfigService } from './config-service.js';
-import { autoConfirmScore, cosine, decode, DUPLICATE_SIMILARITY, MAX_SAMPLES_PER_EMPLOYEE, pickDiverse, validFingerprint, encode, MATCHED_SHOTS, mean, MERGE_EXTRA, mergePairs, nearest, pairKey } from './face-groups.js';
+import { autoConfirmScore, cosine, decode, DUPLICATE_SIMILARITY, MAX_LABELLED_SAMPLES, MAX_SAMPLES_PER_EMPLOYEE, pickDiverse, validFingerprint, encode, MATCHED_SHOTS, mean, MERGE_EXTRA, mergePairs, nearest, pairKey } from './face-groups.js';
 import { MAX_AGE_MS, MAX_SKEW_MS, type IngestService } from './ingest-service.js';
 import { loadOrg } from './org.js';
+
+/** Five [x, y] points within reach of the 160 px crop, or null. */
+function usableLandmarks(v: unknown): [number, number][] | null {
+  if (!Array.isArray(v) || v.length !== 5) return null;
+  const ok = v.every((p) => Array.isArray(p) && p.length === 2 && p.every((n) => typeof n === 'number' && Number.isFinite(n) && n >= -320 && n <= 480));
+  return ok ? (v as [number, number][]) : null;
+}
 
 const vectorB64 = z.string().min(16).max(8192).regex(/^[A-Za-z0-9+/]+=*$/);
 
@@ -27,7 +34,8 @@ const faceShotsSchema = z
     images: z.array(z.string().max(100_000).regex(/^\/9j\/[A-Za-z0-9+/]+=*$/)).min(1).max(10),
     vectors: z.array(vectorB64).max(10).optional(),
     quality: z.array(z.number().min(0).max(1e9)).max(10).optional(),
-    landmarks: z.array(z.array(z.tuple([z.number().min(-1000).max(1000), z.number().min(-1000).max(1000)])).length(5)).max(10).optional(),
+    // Checked per picture (see usableLandmarks): a bad entry loses only that picture's landmarks, never the set.
+    landmarks: z.array(z.unknown()).max(10).optional(),
     identity: z.enum(['matched', 'uncertain', 'unknown', 'no_face', 'not_evaluated']).optional(),
     employeeId: z.guid().optional(),
     score: z.number().min(-1).max(1).optional(),
@@ -143,7 +151,7 @@ export class FaceLearningService {
               shot.score ?? null,
               matched ? shot.employeeId : null,
               confirmed ? 'confirmed' : 'pending',
-              shot.landmarks?.[seq] ? JSON.stringify(shot.landmarks[seq]) : null,
+              usableLandmarks(shot.landmarks?.[seq]) ? JSON.stringify(shot.landmarks![seq]) : null,
             ],
           );
           if (r.rows[0]) {
@@ -257,11 +265,12 @@ export class FaceLearningService {
     return e ? { employeeId, name: e.full_name as string, score: score === null ? null : Math.round(score * 1000) / 1000 } : null;
   }
 
-  /** Unnamed groups, biggest and most recent first. */
-  async groups(access: Access, opts: { branchIds: string[] | null; limit: number; offset: number }) {
-    const where = 'k.org_id = $1 AND ($2::uuid[] IS NULL OR k.branch_id = ANY($2::uuid[]))';
+  /** Groups (by default the unlabelled work queue), biggest and most recent first. */
+  async groups(access: Access, opts: { branchIds: string[] | null; limit: number; offset: number; labelled?: 'all' | 'labelled' | 'unlabelled' }) {
+    const filter = { all: '', labelled: ' AND k.label IS NOT NULL', unlabelled: ' AND k.label IS NULL' }[opts.labelled ?? 'unlabelled'];
+    const where = `k.org_id = $1 AND ($2::uuid[] IS NULL OR k.branch_id = ANY($2::uuid[]))${filter}`;
     const { rows } = await this.deps.db.query(
-      `SELECT k.id, k.size, k.first_seen, k.last_seen, k.suggested_employee_id, k.suggested_score, e.full_name AS suggested_name,
+      `SELECT k.id, k.size, k.label, k.label_kind, k.first_seen, k.last_seen, k.suggested_employee_id, k.suggested_score, e.full_name AS suggested_name,
               (SELECT s.id FROM wf_face_samples s WHERE s.cluster_id = k.id ORDER BY s.quality DESC, s.captured_at DESC LIMIT 1) AS cover,
               (SELECT array_agg(DISTINCT cam.name) FROM wf_face_samples s JOIN cameras cam ON cam.id = s.camera_id WHERE s.cluster_id = k.id) AS cameras
        FROM wf_face_clusters k LEFT JOIN wf_employees e ON e.id = k.suggested_employee_id AND e.org_id = k.org_id
@@ -276,6 +285,8 @@ export class FaceLearningService {
         size: r.size as number,
         coverSampleId: r.cover as string | null,
         cameras: (r.cameras ?? []) as string[],
+        label: (r.label ?? null) as string | null,
+        labelKind: (r.label_kind ?? null) as string | null,
         firstSeen: (r.first_seen as Date).toISOString(),
         lastSeen: (r.last_seen as Date).toISOString(),
         suggestion: r.suggested_name ? { employeeId: r.suggested_employee_id as string, name: r.suggested_name as string, score: r.suggested_score as number } : null,
@@ -285,7 +296,7 @@ export class FaceLearningService {
 
   async group(access: Access, id: string) {
     await this.cluster(access, id);
-    const k = (await this.deps.db.query('SELECT size, suggested_employee_id, suggested_score FROM wf_face_clusters WHERE id = $1', [id])).rows[0];
+    const k = (await this.deps.db.query('SELECT size, label, label_kind, suggested_employee_id, suggested_score FROM wf_face_clusters WHERE id = $1', [id])).rows[0];
     const { rows } = await this.deps.db.query(
       `SELECT s.id, s.captured_at, s.quality, cam.name AS camera_name FROM wf_face_samples s LEFT JOIN cameras cam ON cam.id = s.camera_id
        WHERE s.cluster_id = $1 ORDER BY s.quality DESC, s.captured_at DESC LIMIT 500`,
@@ -294,9 +305,22 @@ export class FaceLearningService {
     return {
       id,
       size: k.size as number,
+      label: (k.label ?? null) as string | null,
+      labelKind: (k.label_kind ?? null) as string | null,
       suggestion: await this.suggestion(access.orgId, k.suggested_employee_id, k.suggested_score),
       samples: rows.map((r) => ({ id: r.id as string, capturedAt: (r.captured_at as Date).toISOString(), cameraName: (r.camera_name ?? null) as string | null, quality: r.quality as number })),
     };
+  }
+
+  /** Name a group as a known person who is not an employee (or clear it with null). */
+  async label(access: Access, groupId: string, input: { label: string; kind: 'visitor' | 'contractor' | 'other' } | null, userId: string): Promise<void> {
+    await this.cluster(access, groupId);
+    const text = input?.label.trim() ?? null;
+    if (input && (!text || text.length > 80)) throw badRequest('the label must be 1 to 80 characters');
+    await this.deps.db.query(
+      'UPDATE wf_face_clusters SET label = $2, label_kind = $3, labelled_at = CASE WHEN $2::text IS NULL THEN NULL ELSE now() END, labelled_by = CASE WHEN $2::text IS NULL THEN NULL ELSE $4::uuid END WHERE id = $1',
+      [groupId, text, input?.kind ?? null, userId],
+    );
   }
 
   async sampleImage(access: Access, sampleId: string): Promise<Buffer> {
@@ -378,8 +402,12 @@ export class FaceLearningService {
         );
         const marked = await c.query('SELECT 1 FROM wf_face_cluster_negatives WHERE (a = $1 AND b = ANY($2::uuid[])) OR (b = $1 AND a = ANY($2::uuid[])) LIMIT 1', [targetId, sources]);
         if (blocked.rows.length || marked.rows.length) throw conflict('these groups were marked as different people');
+        const labels = (await c.query('SELECT id, label, label_kind, labelled_at, labelled_by FROM wf_face_clusters WHERE id = ANY($1::uuid[]) AND label IS NOT NULL', [[targetId, ...sources]])).rows;
+        if (new Set(labels.map((l) => `${l.label}|${l.label_kind}`)).size > 1) throw conflict('these groups carry different labels');
+        const carried = labels.find((l) => l.id === targetId) ?? labels[0];
         await this.repointMarks(c, targetId, sources);
         await c.query('UPDATE wf_face_samples SET cluster_id = $1 WHERE cluster_id = ANY($2::uuid[])', [targetId, sources]);
+        if (carried) await c.query('UPDATE wf_face_clusters SET label = $2, label_kind = $3, labelled_at = $4, labelled_by = $5 WHERE id = $1', [targetId, carried.label, carried.label_kind, carried.labelled_at, carried.labelled_by]);
         await c.query(
           `UPDATE wf_face_clusters t SET first_seen = LEAST(t.first_seen, s.f), last_seen = GREATEST(t.last_seen, s.l)
            FROM (SELECT min(first_seen) AS f, max(last_seen) AS l FROM wf_face_clusters WHERE id = ANY($2::uuid[])) s WHERE t.id = $1`,
@@ -477,6 +505,17 @@ export class FaceLearningService {
   }
 
   /** Recount and re-centre every group of the organisation (after retention removed old pictures). */
+  /** Labelled groups are kept past retention, but only their MAX_LABELLED_SAMPLES most recent pictures; returns how many were deleted. */
+  async pruneLabelledGroups(orgId: string, keep = MAX_LABELLED_SAMPLES): Promise<number> {
+    const r = await this.deps.db.query(
+      `DELETE FROM wf_face_samples WHERE id IN (
+         SELECT id FROM (SELECT s.id, row_number() OVER (PARTITION BY s.cluster_id ORDER BY s.captured_at DESC, s.id) AS rn
+           FROM wf_face_samples s JOIN wf_face_clusters k ON k.id = s.cluster_id WHERE k.org_id = $1 AND k.label IS NOT NULL) x WHERE x.rn > $2)`,
+      [orgId, keep],
+    );
+    return r.rowCount ?? 0;
+  }
+
   async refreshOrg(orgId: string): Promise<void> {
     await this.serial(orgId, () =>
       this.tx(async (c) => {
@@ -506,6 +545,9 @@ export class FaceLearningService {
             )
           ).rows.map((r) => pairKey(r.a, r.b)),
         );
+        // Two groups carrying different labels are different people.
+        const labelled = (await c.query('SELECT id, label, label_kind FROM wf_face_clusters WHERE org_id = $1 AND label IS NOT NULL', [orgId])).rows;
+        for (const x of labelled) for (const y of labelled) if (x.id < y.id && (x.label !== y.label || x.label_kind !== y.label_kind)) forbidden.add(pairKey(x.id, y.id));
         for (const r of (await c.query('SELECT n.a, n.b FROM wf_face_cluster_negatives n JOIN wf_face_clusters k ON k.id = n.a WHERE k.org_id = $1', [orgId])).rows) forbidden.add(pairKey(r.a, r.b));
         const buckets = new Map<string, { id: string; centroid: Float32Array }[]>();
         for (const r of rows) {
@@ -522,7 +564,9 @@ export class FaceLearningService {
             await c.query('UPDATE wf_face_samples SET cluster_id = $1 WHERE cluster_id = $2', [a, b]);
             await c.query(
               `UPDATE wf_face_clusters t SET first_seen = LEAST(t.first_seen, s.first_seen), last_seen = GREATEST(t.last_seen, s.last_seen),
-                 suggested_employee_id = COALESCE(t.suggested_employee_id, s.suggested_employee_id), suggested_score = COALESCE(t.suggested_score, s.suggested_score)
+                 suggested_employee_id = COALESCE(t.suggested_employee_id, s.suggested_employee_id), suggested_score = COALESCE(t.suggested_score, s.suggested_score),
+                 label = COALESCE(t.label, s.label), label_kind = COALESCE(t.label_kind, s.label_kind),
+                 labelled_at = CASE WHEN t.label IS NULL THEN s.labelled_at ELSE t.labelled_at END, labelled_by = CASE WHEN t.label IS NULL THEN s.labelled_by ELSE t.labelled_by END
                FROM wf_face_clusters s WHERE t.id = $1 AND s.id = $2`,
               [a, b],
             );

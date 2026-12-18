@@ -10,12 +10,14 @@ export function OverviewStats({ data }: { data: Overview }) {
     <div className="space-y-3">
       <FreshnessNote freshness={o.freshness} lastUpdated={o.lastUpdated} />
       <Stats>
-        <Stat label="Total employees" value={data.totalEmployees} />
-        <Stat label="Present today" value={a.present} hint={a.scheduled ? `${a.scheduled} scheduled` : undefined} />
-        <Stat label="No record today" value={a.absent} hint={a.expected ? `${a.expected} not yet arrived` : undefined} />
+        <Stat label="Present today" value={<span className="text-gradient">{a.present}</span>} hint={a.scheduled ? `of ${a.scheduled} scheduled` : `of ${data.totalEmployees} employees`} />
+        <Stat label="Employees inside" value={o.employees} hint={`${o.total} people on site`} />
         <Stat label="Late arrivals" value={a.late} />
+        <Stat label="No record today" value={a.absent} hint={a.expected ? `${a.expected} not yet arrived` : undefined} />
         <Stat label="Pending verification" value={a.pending} hint={data.pendingReviews ? `${data.pendingReviews} sightings to review` : undefined} />
-        <Stat label="Employees inside" value={o.employees} />
+        <Stat label="Total employees" value={data.totalEmployees} />
+      </Stats>
+      <Stats>
         <Stat label="Visitors inside" value={o.visitors + o.contractors} />
         <Stat label="Visitors registered today" value={data.visitors.registered} />
         <Stat label="Total entries today" value={o.entries} />

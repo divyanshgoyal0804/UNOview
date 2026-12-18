@@ -26,10 +26,10 @@ export function FreshnessNote({ freshness, lastUpdated, className = '' }: { fres
 
 export function Stat({ label, value, hint }: { label: string; value: ReactNode; hint?: string | undefined }) {
   return (
-    <div className="min-w-0 rounded-lg border border-line bg-panel px-4 py-3">
+    <div className="surface min-w-0 rounded-xl px-4 py-3.5">
       <div className="text-xs text-muted">{label}</div>
-      <div className="mt-0.5 text-2xl font-semibold tracking-tight tabular">{value}</div>
-      {hint && <div className="text-xs text-faint">{hint}</div>}
+      <div className="mt-1 text-[1.75rem] leading-none font-semibold tracking-[-0.04em] tabular">{value}</div>
+      {hint && <div className="mt-1.5 text-xs text-faint">{hint}</div>}
     </div>
   );
 }
@@ -38,12 +38,12 @@ export const Stats = ({ children }: { children: ReactNode }) => <div className="
 
 /** Table that scrolls sideways on small screens, with an explicit empty state. */
 export function Table({ head, rows, empty }: { head: string[]; rows: { key: string; cells: ReactNode[] }[]; empty: string }) {
-  if (!rows.length) return <p className="rounded-lg border border-line bg-panel px-4 py-8 text-center text-muted">{empty}</p>;
+  if (!rows.length) return <p className="surface rounded-xl px-4 py-10 text-center text-muted">{empty}</p>;
   return (
-    <div className="overflow-x-auto rounded-lg border border-line bg-panel">
+    <div className="surface scroll-thin overflow-x-auto rounded-xl">
       <table className="w-full text-left text-sm">
         <thead>
-          <tr className="border-b border-line text-xs text-muted">
+          <tr className="border-b border-line bg-white/[0.02] text-xs text-muted">
             {head.map((h) => (
               <th key={h} scope="col" className="whitespace-nowrap px-3 py-2.5 font-medium">{h}</th>
             ))}
@@ -51,7 +51,7 @@ export function Table({ head, rows, empty }: { head: string[]; rows: { key: stri
         </thead>
         <tbody className="divide-y divide-line">
           {rows.map((r) => (
-            <tr key={r.key} className="hover:bg-raised/50">
+            <tr key={r.key} className="transition-colors hover:bg-white/[0.035]">
               {r.cells.map((c, i) => (
                 <td key={i} className="px-3 py-2.5 align-middle">{c}</td>
               ))}
@@ -69,12 +69,12 @@ export function Dialog({ title, onClose, children, wide }: { title: string; onCl
     ref.current?.showModal();
   }, []);
   return (
-    <dialog ref={ref} onClose={onClose} aria-label={title} className={`m-auto max-h-[90vh] w-[calc(100%-2rem)] overflow-auto rounded-lg border border-line bg-panel p-0 text-ink shadow-pop backdrop:bg-black/60 ${wide ? 'max-w-3xl' : 'max-w-lg'}`}>
-      <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
-        <h2 className="font-semibold">{title}</h2>
+    <dialog ref={ref} onClose={onClose} aria-label={title} className={`glass-strong scroll-thin m-auto max-h-[90vh] w-[calc(100%-2rem)] overflow-auto rounded-2xl p-0 text-ink ${wide ? 'max-w-3xl' : 'max-w-lg'}`}>
+      <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-3.5">
+        <h2 className="text-lg font-semibold tracking-tight">{title}</h2>
         <Button variant="ghost" onClick={onClose}>Close</Button>
       </div>
-      <div className="p-4">{children}</div>
+      <div className="p-5">{children}</div>
     </dialog>
   );
 }

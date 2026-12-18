@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { Input, linkCls, Notice, useData, usePoll } from '../../components/ui';
+import { Input, linkCls, Notice, Section, Toolbar, ToolbarSpacer, useData, usePoll } from '../../components/ui';
 import { Resource } from '../../components/wfui';
 import { todayIn, useWf, type Analytics, type Overview } from '../../lib/wf';
 import { AttendanceTable } from './AttendanceTable';
@@ -23,20 +23,22 @@ export function OverviewPage() {
           No sites are assigned to a branch yet, so nothing is being recorded. {can('config.manage') && <Link to="/workforce/settings" className={linkCls}>Open settings</Link>}
         </Notice>
       )}
-      <label className="flex items-center gap-2 text-sm text-muted">
-        Date
-        <Input type="date" value={date} max={todayIn(org.timezone)} onChange={(e) => e.target.value && setDate(e.target.value)} className="!w-auto" />
-      </label>
+      <Toolbar>
+        <label className="flex items-center gap-2 text-sm text-muted">
+          Date
+          <Input type="date" value={date} max={todayIn(org.timezone)} onChange={(e) => e.target.value && setDate(e.target.value)} className="!w-auto" />
+        </label>
+        <ToolbarSpacer />
+        <span className="px-2 text-xs text-muted">Updates every 30 seconds</span>
+      </Toolbar>
       <Resource state={overview}>{(data) => <OverviewStats data={data} />}</Resource>
-      <Resource state={analytics}>{(data) => <OverviewCharts data={data} timezone={org.timezone} />}</Resource>
+      <Section title="Trends" description="Attendance, arrivals and occupancy over the last days up to the chosen date.">
+        <Resource state={analytics}>{(data) => <OverviewCharts data={data} timezone={org.timezone} />}</Resource>
+      </Section>
       {can('attendance.read') && (
-        <section>
-          <div className="mb-2 flex items-baseline justify-between gap-3">
-            <h2 className="text-base font-semibold">Employee attendance</h2>
-            <Link to="/workforce/attendance" className={linkCls}>All {rows.data?.total ?? ''} records</Link>
-          </div>
+        <Section title="Employee attendance" description="Latest records for the chosen date." actions={<Link to="/workforce/attendance" className={linkCls}>All {rows.data?.total ?? ''} records</Link>}>
           <Resource state={rows}>{(data) => <AttendanceTable rows={data.rows} timezone={org.timezone} />}</Resource>
-        </section>
+        </Section>
       )}
     </>
   );

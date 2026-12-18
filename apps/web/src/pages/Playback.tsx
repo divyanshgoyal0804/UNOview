@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { api, type PlaybackState, type SearchResult } from '../lib/api';
 import { Icon } from '../components/icons';
-import { Button, Dot, Empty, ErrorNote, inputCls, Loading, Notice, Segmented, Select, toolbarSelectCls, useData } from '../components/ui';
+import { Button, Dot, Empty, ErrorNote, inputCls, Loading, Notice, Segmented, Select, Tag, Toolbar, ToolbarSpacer, useData } from '../components/ui';
 import { VideoTile } from '../components/VideoTile';
 
 const DAY = 24 * 3600_000;
@@ -142,17 +142,26 @@ export function PlaybackPage() {
   }, [zoom, day, positionMs, firstSegment]);
 
   if (cams.loading) return <Loading label="Loading cameras" />;
-  if (cams.error) return <div className="p-4 sm:p-6"><ErrorNote error={cams.error} /></div>;
+  if (cams.error) return <div className="space-y-3 p-4 sm:p-6"><ErrorNote error={cams.error} /><Button onClick={cams.reload}>Try again</Button></div>;
+
+  const pill = 'inline-flex h-11 items-center justify-center gap-1.5 rounded-full px-4 text-sm font-medium text-ink select-none bg-white/[0.07] shadow-[inset_0_0_0_1px_rgb(255_255_255/0.1)] transition-[background-color,transform] hover:bg-white/[0.14] active:scale-[0.97] disabled:cursor-not-allowed disabled:text-faint disabled:hover:bg-white/[0.07] sm:h-9';
+  const speedDisabled = !pb?.supportsScale || busy;
 
   return (
-    <div className="flex min-h-full flex-col lg:h-full lg:min-h-0">
-      <div className="grid grid-cols-2 items-end gap-3 border-b border-line bg-panel px-3 py-3 sm:flex sm:flex-wrap sm:px-4">
-        <label className="col-span-2 sm:col-span-1 sm:min-w-56">
-          <span className="mb-1.5 block text-sm font-medium text-muted">Camera</span>
-          <Select value={cameraId} onChange={(e) => {
+    <div className="flex min-h-full flex-col gap-2 p-2 lg:h-full lg:min-h-0">
+      <Toolbar>
+        <label className="flex min-w-0 flex-1 items-center gap-2 sm:flex-none">
+          <span className="sr-only">Camera</span>
+          <Icon name="live" className="hidden size-4 shrink-0 text-muted sm:block" />
+          <Select
+            aria-label="Camera"
+            className="sm:w-60"
+            value={cameraId}
+            onChange={(e) => {
               pendingStart.current = null;
               setParams(e.target.value ? { camera: e.target.value } : {});
-            }}>
+            }}
+          >
             <option value="">Choose a camera</option>
             {playable.map((c) => (
               <option key={c.id} value={c.id} disabled={!c.playbackAvailable}>
@@ -162,33 +171,58 @@ export function PlaybackPage() {
             ))}
           </Select>
         </label>
-        <label>
-          <span className="mb-1.5 block text-sm font-medium text-muted">Day</span>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            aria-label="Previous day"
+            onClick={() => setDay(startOfLocalDay(new Date(day.getTime() - DAY / 2)))}
+            className="inline-flex size-11 items-center justify-center rounded-full text-muted hover:bg-white/[0.08] hover:text-ink sm:size-9"
+          >
+            <Icon name="chevronLeft" className="size-4" />
+          </button>
           <input
             type="date"
+            aria-label="Day"
             value={toDateInput(day)}
             max={toDateInput(new Date())}
             onChange={(e) => e.target.value && setDay(startOfLocalDay(new Date(`${e.target.value}T00:00:00`)))}
-            className={`${inputCls} sm:w-auto`}
+            className={`${inputCls} w-auto`}
           />
-        </label>
+          <button
+            type="button"
+            aria-label="Next day"
+            disabled={toDateInput(day) >= toDateInput(new Date())}
+            onClick={() => setDay(startOfLocalDay(new Date(day.getTime() + DAY * 1.5)))}
+            className="inline-flex size-11 items-center justify-center rounded-full text-muted hover:bg-white/[0.08] hover:text-ink disabled:text-faint disabled:hover:bg-transparent sm:size-9"
+          >
+            <Icon name="chevronRight" className="size-4" />
+          </button>
+        </div>
+        <ToolbarSpacer />
+        {camera?.playbackAvailable && search && (
+          <Tag tone={segments.length ? 'accent' : 'idle'}>{segments.length ? `${segments.length} ${segments.length === 1 ? 'recording' : 'recordings'}` : 'No recordings'}</Tag>
+        )}
         <Button onClick={() => void runSearch()} busy={searching} disabled={!camera?.playbackAvailable}>
-          <Icon name="discovery" className="size-4" />
-          Search
+          <Icon name="retry" className="size-4" />
+          Refresh
         </Button>
-      </div>
+      </Toolbar>
 
       {!camera ? (
-        <Empty icon="playback" title="Choose a camera to review footage">Recorded video is read from the camera or the NVR that records it.</Empty>
+        <div className="surface flex flex-1 items-center justify-center rounded-2xl">
+          <Empty icon="playback" title="Choose a camera to review footage">Recorded video is read from the camera or the NVR that records it. Pick a camera above, then a day.</Empty>
+        </div>
       ) : !camera.playbackAvailable ? (
-        <Empty icon="playback" title="Recordings are not available for this camera">
-          This device does not offer ONVIF recording search and replay. An administrator can assign the NVR that records this camera in the camera settings.
-        </Empty>
+        <div className="surface flex flex-1 items-center justify-center rounded-2xl">
+          <Empty icon="playback" title="Recordings are not available for this camera">
+            This device does not offer ONVIF recording search and replay. An administrator can assign the NVR that records this camera in the camera settings.
+          </Empty>
+        </div>
       ) : (
-        <div className="flex min-h-0 flex-1 flex-col">
-          <div className="flex aspect-video min-h-0 items-center justify-center bg-black lg:aspect-auto lg:flex-1">
+        <div className="flex min-h-0 flex-1 flex-col gap-2">
+          <div className="flex aspect-video min-h-0 items-center justify-center overflow-hidden rounded-2xl bg-black lg:aspect-auto lg:flex-1">
             {pb && pb.state === 'playing' ? (
-              <div className="w-full lg:max-w-[min(100%,calc((100dvh-300px)*16/9))]">
+              <div className="w-full lg:max-w-[min(100%,calc((100dvh-320px)*16/9))]">
                 <VideoTile
                   whepUrl={`/api/playback/${pb.id}/whep`}
                   hlsUrl={`/api/playback/${pb.id}/hls/index.m3u8`}
@@ -196,36 +230,41 @@ export function PlaybackPage() {
                   title={camera.name}
                   subtitle={positionMs ? new Date(positionMs).toLocaleString() : undefined}
                   liveLabel={pb.scale === 1 ? 'Playback' : `Playback ${pb.scale}×`}
-                  badge={<span className="osd-chip inline-flex items-center gap-1.5 px-2 py-1"><Dot tone="rec" />Recorded</span>}
+                  badge={<span className="osd-chip inline-flex items-center gap-1.5 rounded-full px-2.5 py-1"><Dot tone="rec" />Recorded</span>}
                 />
               </div>
             ) : (
-              <p className="px-6 text-center text-muted">
-                {pb?.state === 'paused'
-                  ? 'Paused. Resume to continue from the same moment.'
-                  : searching
-                    ? 'Searching the device for recordings…'
-                    : segments.length
-                      ? 'Click the timeline to start playback at that time.'
-                      : search
-                        ? 'No recordings on this day.'
-                        : ''}
-              </p>
+              <div className="fade-in flex flex-col items-center gap-3 px-6 text-center">
+                <span className="glass flex size-14 items-center justify-center rounded-2xl text-accent">
+                  <Icon name={searching ? 'discovery' : 'playback'} className="size-6" />
+                </span>
+                <p className="max-w-sm text-muted" role="status">
+                  {pb?.state === 'paused'
+                    ? 'Paused. Resume to continue from the same moment.'
+                    : searching
+                      ? 'Searching the device for recordings…'
+                      : segments.length
+                        ? 'Press play or click the timeline to start at that time.'
+                        : search
+                          ? 'No recordings on this day. Try another day.'
+                          : ''}
+                </p>
+              </div>
             )}
           </div>
 
-          <div className="border-t border-line bg-panel px-3 pb-5 pt-4 sm:px-4">
-            <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-3">
-              <span className="min-w-[8ch] text-3xl font-semibold tracking-tight tabular" aria-live="off">
+          <div className="glass rounded-2xl p-3 sm:p-4">
+            <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-3">
+              <span className="min-w-[8ch] text-[1.75rem] leading-none font-semibold tracking-[-0.03em] tabular" aria-live="off">
                 {positionMs ? timecode(positionMs) : '--:--:--'}
               </span>
-              <div className="flex gap-1.5">
-                <Button variant="secondary" disabled={!pb || busy} onClick={() => positionMs && playAt(positionMs - 30_000)} aria-label="Back 30 seconds">
+              <div className="flex items-center gap-1.5">
+                <button type="button" className={pill} disabled={!pb || busy} onClick={() => positionMs && playAt(positionMs - 30_000)} aria-label="Back 30 seconds">
                   <Icon name="rewind" className="size-4" />
                   30 s
-                </Button>
+                </button>
                 {pb?.state === 'playing' ? (
-                  <Button variant="primary" busy={busy} onClick={() => void act(() => api.pause(pb.id))} className="min-w-28">
+                  <Button variant="primary" busy={busy} onClick={() => void act(() => api.pause(pb.id))} className="min-w-28 rounded-full">
                     <Icon name="pause" className="size-4" />
                     Pause
                   </Button>
@@ -233,7 +272,7 @@ export function PlaybackPage() {
                   <Button
                     variant="primary"
                     busy={busy}
-                    className="min-w-28"
+                    className="min-w-28 rounded-full"
                     disabled={!pb && !firstSegment}
                     onClick={() => (pb ? void act(() => api.resume(pb.id)) : firstSegment && playAt(Date.parse(firstSegment.start)))}
                   >
@@ -241,27 +280,29 @@ export function PlaybackPage() {
                     {pb ? 'Resume' : 'Play'}
                   </Button>
                 )}
-                <Button variant="secondary" disabled={!pb || busy} onClick={() => positionMs && playAt(positionMs + 30_000)} aria-label="Forward 30 seconds">
+                <button type="button" className={pill} disabled={!pb || busy} onClick={() => positionMs && playAt(positionMs + 30_000)} aria-label="Forward 30 seconds">
                   30 s
                   <Icon name="forward" className="size-4" />
-                </Button>
+                </button>
               </div>
-              <label className="flex items-center gap-2 text-sm text-muted">
-                Speed
-                <select
-                  value={pb?.scale ?? 1}
-                  disabled={!pb?.supportsScale || busy}
-                  onChange={(e) => pb && void act(() => api.speed(pb.id, Number(e.target.value)))}
-                  title={pb && !pb.supportsScale ? 'This recording source does not support speed control' : undefined}
-                  className={toolbarSelectCls}
-                >
-                  {SPEEDS.map((s) => (
-                    <option key={s} value={s}>
-                      {s}×
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <div role="radiogroup" aria-label="Playback speed" title={pb && !pb.supportsScale ? 'This recording source does not support speed control' : undefined} className="inline-flex gap-1 rounded-full bg-black/30 p-0.5">
+                {SPEEDS.map((sp) => {
+                  const on = (pb?.scale ?? 1) === sp;
+                  return (
+                    <button
+                      key={sp}
+                      type="button"
+                      role="radio"
+                      aria-checked={on}
+                      disabled={speedDisabled}
+                      onClick={() => pb && void act(() => api.speed(pb.id, sp))}
+                      className={`h-11 min-w-11 rounded-full px-2.5 text-sm tabular transition-colors disabled:cursor-not-allowed sm:h-8 sm:text-xs ${on ? 'bg-white/[0.14] font-medium text-ink shadow-[inset_0_0_0_1px_rgb(255_255_255/0.16)]' : 'text-muted hover:text-ink disabled:text-faint disabled:hover:text-faint'}`}
+                    >
+                      {sp}×
+                    </button>
+                  );
+                })}
+              </div>
               <div className="flex-1" />
               <Segmented label="Timeline zoom" value={zoom} onChange={setZoom} options={ZOOMS.map((z) => ({ value: z.ms, label: z.label }))} className="max-sm:w-full" />
             </div>
@@ -269,11 +310,11 @@ export function PlaybackPage() {
             <Timeline windowStart={windowStart} windowMs={zoom} segments={segments} position={positionMs} onSeek={playAt} />
 
             <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted">
-              <span className="inline-flex items-center gap-1.5"><span className="inline-block h-2 w-4 rounded-[2px] bg-accent/70" /> Recorded</span>
-              <span className="inline-flex items-center gap-1.5"><span className="inline-block h-3 w-0.5 bg-ink" /> Playing now</span>
+              <span className="inline-flex items-center gap-1.5"><span className="inline-block h-2 w-4 rounded-full bg-accent/70" /> Recorded</span>
+              <span className="inline-flex items-center gap-1.5"><span className="inline-block h-3 w-0.5 rounded-full bg-ink" /> Playing now</span>
               {segments.some((s) => s.precision === 'coarse') && (
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="inline-block h-2 w-4 bg-[repeating-linear-gradient(135deg,#8e9dffaa_0_3px,transparent_3px_6px)]" /> Approximate (device reports only the recording span)
+                  <span className="inline-block h-2 w-4 rounded-full bg-[repeating-linear-gradient(135deg,var(--color-accent)_0_3px,transparent_3px_6px)] opacity-70" /> Approximate (device reports only the recording span)
                 </span>
               )}
               {pb?.sourceKind === 'vendor-rtsp' && <span>Using the vendor playback URL (ONVIF replay not available)</span>}
@@ -328,7 +369,7 @@ function Timeline({ windowStart, windowMs, segments, position, onSeek }: { windo
       onMouseMove={(e) => setHover(atX(e.clientX))}
       onMouseLeave={() => setHover(null)}
       onClick={(e) => onSeek(atX(e.clientX))}
-      className="relative h-20 cursor-crosshair select-none overflow-hidden rounded-md border border-line bg-canvas sm:h-16"
+      className="relative h-20 cursor-crosshair select-none overflow-hidden rounded-xl border border-line bg-black/40 sm:h-16"
     >
       {/* recorded spans */}
       <div className="absolute inset-x-0 top-7 h-6 sm:top-6 sm:h-5">
@@ -339,7 +380,7 @@ function Timeline({ windowStart, windowMs, segments, position, onSeek }: { windo
           return (
             <div
               key={`${s.recordingToken}-${s.start}`}
-              className={`absolute inset-y-0 ${s.precision === 'exact' ? 'bg-accent/70' : 'bg-[repeating-linear-gradient(135deg,#8e9dffaa_0_3px,transparent_3px_6px)]'}`}
+              className={`absolute inset-y-0 rounded-full ${s.precision === 'exact' ? 'bg-accent/70' : 'bg-[repeating-linear-gradient(135deg,var(--color-accent)_0_3px,transparent_3px_6px)] opacity-70'}`}
               style={{ left: `${pct(a)}%`, width: `${Math.max(0.15, pct(b) - pct(a))}%` }}
             />
           );
@@ -361,13 +402,13 @@ function Timeline({ windowStart, windowMs, segments, position, onSeek }: { windo
       {/* hover readout */}
       {hover !== null && (
         <div className="pointer-events-none absolute bottom-0 top-0 w-px bg-ink/30" style={{ left: `${pct(hover)}%` }}>
-          <span className="absolute bottom-0.5 left-1 whitespace-nowrap rounded-sm bg-raised px-1 text-[10px] tabular">{timecode(hover)}</span>
+          <span className="absolute bottom-0.5 left-1 whitespace-nowrap rounded-full bg-raised px-1.5 text-[10px] tabular">{timecode(hover)}</span>
         </div>
       )}
       {/* playhead */}
       {position !== null && position >= windowStart && position <= end && (
-        <div className="pointer-events-none absolute inset-y-0 w-0.5 bg-ink shadow-[0_0_0_1px_rgb(0_0_0/0.5)]" style={{ left: `${pct(position)}%` }}>
-          <div className="absolute -top-0.5 -left-[3px] size-2 rotate-45 bg-ink" />
+        <div className="pointer-events-none absolute inset-y-0 w-0.5 bg-accent-strong shadow-[0_0_10px_var(--color-glow)]" style={{ left: `${pct(position)}%` }}>
+          <div className="absolute -top-0.5 -left-[3px] size-2 rotate-45 bg-accent-strong" />
         </div>
       )}
     </div>

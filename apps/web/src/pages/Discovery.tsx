@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { api, type DeviceProtocol, type DiscoveredDevice, type DiscoveryResult } from '../lib/api';
-import { Button, ErrorNote, Field, Input, linkCls, Notice, PageHeader, Panel, Select, useData } from '../components/ui';
+import { Icon } from '../components/icons';
+import { Dialog } from '../components/wfui';
+import { Button, Empty, ErrorNote, Field, Input, linkCls, Notice, PageHeader, Select, Skeleton, Tag, Toolbar, ToolbarSpacer, useData } from '../components/ui';
 
 export function DiscoveryPage() {
   const sites = useData(() => api.sites(), []);
@@ -34,14 +36,15 @@ export function DiscoveryPage() {
         description="Finds ONVIF cameras, NVRs and DVRs on the site's network. Recorders without ONVIF can be added by address."
         actions={
           <Button variant="secondary" onClick={() => setAdding('manual')}>
+            <Icon name="plus" className="size-4" />
             Add by address
           </Button>
         }
       />
-      <div className="space-y-6 p-4 sm:p-6">
-        <div className="grid items-end gap-3 sm:flex sm:flex-wrap">
+      <div className="space-y-6 px-4 pb-8 sm:px-8">
+        <Toolbar className="items-end">
           <label className="min-w-48">
-            <span className="mb-1.5 block text-sm font-medium text-muted">Site</span>
+            <span className="mb-1 block text-xs font-medium text-muted">Site</span>
             <Select value={siteId} onChange={(e) => setSiteId(e.target.value)}>
               {(sites.data?.sites ?? []).map((s) => (
                 <option key={s.id} value={s.id}>
@@ -52,7 +55,7 @@ export function DiscoveryPage() {
             </Select>
           </label>
           <label>
-            <span className="mb-1.5 block text-sm font-medium text-muted">Listen for</span>
+            <span className="mb-1 block text-xs font-medium text-muted">Listen for</span>
             <Select value={timeoutMs} onChange={(e) => setTimeoutMs(Number(e.target.value))}>
               <option value={2000}>2 seconds</option>
               <option value={4000}>4 seconds</option>
@@ -60,18 +63,34 @@ export function DiscoveryPage() {
             </Select>
           </label>
           <label className="sm:min-w-56">
-            <span className="mb-1.5 block text-sm font-medium text-muted">Also probe subnet (optional)</span>
+            <span className="mb-1 block text-xs font-medium text-muted">Also probe subnet (optional)</span>
             <Input value={sweep} onChange={(e) => setSweep(e.target.value)} placeholder="192.168.1.0/24" />
           </label>
+          <ToolbarSpacer />
           <Button variant="primary" busy={busy} onClick={() => void run()} className="max-sm:w-full">
+            <Icon name="discovery" className="size-4" />
             {busy ? 'Searching' : 'Search network'}
           </Button>
-        </div>
-        <p className="max-w-3xl text-xs text-faint">
+        </Toolbar>
+        <p className="max-w-3xl text-xs text-muted">
           Multicast discovery only reaches devices on the same network segment. For cameras across VLANs or a VPN, enter their subnet so each address is probed directly.
         </p>
 
         <ErrorNote error={error} />
+
+        {busy && !result && (
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" role="status" aria-label="Searching the network">
+            {[0, 1, 2].map((i) => (
+              <Skeleton key={i} className="h-32 rounded-xl" />
+            ))}
+          </div>
+        )}
+
+        {!result && !busy && !error && (
+          <Empty icon="discovery" title="Find cameras on your network" action={<Button variant="primary" onClick={() => void run()}>Search network</Button>}>
+            UNOview listens for ONVIF devices on this site. Recorders without ONVIF can be added by address.
+          </Empty>
+        )}
 
         {result && (
           <>
@@ -88,76 +107,49 @@ export function DiscoveryPage() {
             {result.warnings.map((w) => (
               <Notice key={w}>{w}</Notice>
             ))}
-            <Panel title={`${result.devices.length} ${result.devices.length === 1 ? 'device' : 'devices'} found in ${(result.stats.durationMs / 1000).toFixed(1)} s`}>
-              {result.devices.length === 0 ? (
-                <p className="text-muted">
-                  No ONVIF devices answered. Check that ONVIF is enabled on the device (on CP Plus and Dahua firmware it is often off by default) and that this server is on the same network.
-                </p>
-              ) : (
-                <>
-                <ul className="-m-4 divide-y divide-line sm:hidden">
-                  {result.devices.map((d) => (
-                    <li key={d.endpointReference} className="space-y-1 p-4">
-                      <div className="font-medium">{d.scopeInfo.name ?? d.scopeInfo.hardware ?? 'Unnamed device'}</div>
-                      <div className="text-sm text-muted tabular">
-                        {d.xaddrs[0] ? new URL(d.xaddrs[0]).host : 'No usable address'} · {d.scopeInfo.types.some((t) => /recorder|nvr|dvr/i.test(t)) ? 'Recorder' : 'Camera'}
+            <h2 className="text-lg font-semibold tracking-tight">
+              {result.devices.length} {result.devices.length === 1 ? 'device' : 'devices'} found
+              <span className="ml-2 text-sm font-normal text-muted tabular">in {(result.stats.durationMs / 1000).toFixed(1)} s</span>
+            </h2>
+            {result.devices.length === 0 ? (
+              <Empty icon="discovery" title="No ONVIF devices answered" action={<Button onClick={() => setAdding('manual')}>Add by address</Button>}>
+                Check that ONVIF is enabled on the device (on CP Plus and Dahua firmware it is often off by default) and that this server is on the same network.
+              </Empty>
+            ) : (
+              <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                {result.devices.map((d) => {
+                  const nvr = d.scopeInfo.types.some((t) => /recorder|nvr|dvr/i.test(t));
+                  return (
+                    <li key={d.endpointReference} className="surface flex flex-col rounded-xl p-4">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="truncate font-semibold">{d.scopeInfo.name ?? d.scopeInfo.hardware ?? 'Unnamed device'}</div>
+                          {d.scopeInfo.hardware && d.scopeInfo.hardware !== d.scopeInfo.name && <div className="truncate text-xs text-muted">{d.scopeInfo.hardware}</div>}
+                        </div>
+                        <Tag>{nvr ? 'Recorder' : 'Camera'}</Tag>
                       </div>
-                      <div className="pt-2">
+                      <div className="mt-3 text-sm tabular">
+                        {d.xaddrs[0] ? new URL(d.xaddrs[0]).host : <Tag tone="warn">No usable address</Tag>}
+                        {d.rejectedXaddrs.length > 0 && <div className="text-xs text-muted">{d.rejectedXaddrs.length} address(es) blocked by network policy</div>}
+                      </div>
+                      <div className="mt-1 text-xs text-muted">ONVIF profiles: {d.scopeInfo.profiles.join(', ') || 'Not advertised'}</div>
+                      <div className="mt-4 flex flex-1 items-end">
                         {d.registeredDeviceId ? (
-                          <Link to={`/devices/${d.registeredDeviceId}`} className={linkCls}>Already added</Link>
+                          <span className="inline-flex flex-wrap items-center gap-3">
+                            <Tag tone="live"><Icon name="check" className="size-3.5" />Added</Tag>
+                            <Link to={`/devices/${d.registeredDeviceId}`} className={linkCls}>Open device</Link>
+                          </span>
                         ) : (
-                          <Button disabled={!d.xaddrs.length} onClick={() => setAdding(d)}>Add device</Button>
+                          <Button variant="primary" disabled={!d.xaddrs.length} onClick={() => setAdding(d)}>
+                            Add device
+                          </Button>
                         )}
                       </div>
                     </li>
-                  ))}
-                </ul>
-                <div className="-m-4 hidden overflow-x-auto sm:block">
-                  <table className="w-full text-left text-sm">
-                    <thead className="text-xs text-muted">
-                      <tr className="border-b border-line">
-                        <th className="px-4 py-2.5 font-medium">Device</th>
-                        <th className="px-4 py-2.5 font-medium">Address</th>
-                        <th className="px-4 py-2.5 font-medium">Type</th>
-                        <th className="px-4 py-2.5 font-medium">ONVIF profiles</th>
-                        <th className="px-4 py-2" />
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-line">
-                      {result.devices.map((d) => {
-                        const nvr = d.scopeInfo.types.some((t) => /recorder|nvr|dvr/i.test(t));
-                        return (
-                          <tr key={d.endpointReference}>
-                            <td className="px-4 py-2.5">
-                              <div>{d.scopeInfo.name ?? d.scopeInfo.hardware ?? 'Unnamed device'}</div>
-                              {d.scopeInfo.hardware && d.scopeInfo.hardware !== d.scopeInfo.name && <div className="text-xs text-muted">{d.scopeInfo.hardware}</div>}
-                            </td>
-                            <td className="px-4 py-2.5 tabular">
-                              {d.xaddrs[0] ? new URL(d.xaddrs[0]).host : <span className="text-warn">No usable address</span>}
-                              {d.rejectedXaddrs.length > 0 && <div className="text-xs text-faint">{d.rejectedXaddrs.length} address(es) blocked by network policy</div>}
-                            </td>
-                            <td className="px-4 py-2.5 text-muted">{nvr ? 'Recorder' : 'Camera'}</td>
-                            <td className="px-4 py-2.5 text-muted">{d.scopeInfo.profiles.join(', ') || 'Not advertised'}</td>
-                            <td className="px-4 py-2.5 text-right">
-                              {d.registeredDeviceId ? (
-                                <Link to={`/devices/${d.registeredDeviceId}`} className={linkCls}>
-                                  Already added
-                                </Link>
-                              ) : (
-                                <Button disabled={!d.xaddrs.length} onClick={() => setAdding(d)}>
-                                  Add device
-                                </Button>
-                              )}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-                </>
-              )}
-            </Panel>
+                  );
+                })}
+              </ul>
+            )}
           </>
         )}
       </div>
@@ -233,11 +225,10 @@ function AddDeviceDialog({ siteId, siteName, device, onClose }: { siteId: string
   };
 
   return (
-    <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/65 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="add-title">
-      <form onSubmit={submit} className="max-h-full w-full max-w-lg space-y-4 overflow-auto rounded-lg border border-line bg-panel p-5 shadow-2xl">
+    <Dialog title="Add device" onClose={onClose}>
+      <form onSubmit={submit} className="space-y-4">
         <div>
-          <h2 id="add-title" className="text-lg font-semibold tracking-tight">Add device</h2>
-          <p className="mt-1 text-sm text-muted">UNOview signs in to the device, reads its channels and streams, and stores the password encrypted.</p>
+          <p className="text-sm text-muted">UNOview signs in to the device, reads its channels and streams, and stores the password encrypted.</p>
           <p className="mt-2 text-sm">
             Site: <span className="font-medium">{siteName}</span>
           </p>
@@ -279,7 +270,7 @@ function AddDeviceDialog({ siteId, siteName, device, onClose }: { siteId: string
             </button>
           </p>
         )}
-        <div className="flex justify-end gap-2 pt-1">
+        <div className="mt-5 flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={onClose}>
             Cancel
           </Button>
@@ -288,6 +279,6 @@ function AddDeviceDialog({ siteId, siteName, device, onClose }: { siteId: string
           </Button>
         </div>
       </form>
-    </div>
+    </Dialog>
   );
 }

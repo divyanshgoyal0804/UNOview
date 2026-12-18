@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Icon } from '../components/icons';
-import { Button, Chip, Dot, ErrorNote, Field, formatWhen, Input, Notice, PageHeader, Panel, Segmented, Select, Switch, useData } from '../components/ui';
+import { Button, Chip, Dot, ErrorNote, Field, formatWhen, Input, Notice, PageHeader, Panel, Section, Segmented, Select, Skeleton, Switch, Tag, useData } from '../components/ui';
 import { api, type NotificationOptions, type NotificationSettings, type Severity } from '../lib/api';
 import { currentSubscription, disablePush, enablePush, pushSupport } from '../lib/push';
 
@@ -20,12 +20,16 @@ export function NotificationsPage() {
   return (
     <div>
       <PageHeader title="Notifications" description="Get an alert on this phone or computer, even when UNOview is closed." />
-      <div className="grid max-w-5xl gap-6 p-4 sm:p-6 lg:grid-cols-2 lg:items-start">
-        <div className="space-y-6">
-          <ThisDevice devices={devices} />
-          <Devices devices={devices} />
-        </div>
-        <Preferences />
+      <div className="space-y-10 px-4 pb-8 sm:px-8">
+        <Section layout="split" title="Devices" description="Register this phone or computer, and see everything else that gets your alerts.">
+          <div className="space-y-4">
+            <ThisDevice devices={devices} />
+            <Devices devices={devices} />
+          </div>
+        </Section>
+        <Section layout="split" title="What to send" description="Choose which alerts reach you. Applies to every device you registered.">
+          <Preferences />
+        </Section>
       </div>
     </div>
   );
@@ -80,7 +84,7 @@ function ThisDevice({ devices }: { devices: DevicesData }) {
     });
 
   return (
-    <Panel title="This device">
+    <Panel>
       {support.needsHomeScreen && (
         <Notice className="mb-4">
           <strong className="font-semibold">On iPhone, add UNOview to the Home Screen first.</strong> In Safari tap Share, then Add to Home Screen, and open UNOview from there. iOS only allows notifications for apps added this way.
@@ -97,6 +101,7 @@ function ThisDevice({ devices }: { devices: DevicesData }) {
           <span className="flex items-center gap-2 font-medium">
             <Dot tone={on ? 'live' : 'idle'} />
             {on ? 'Notifications are on' : 'Notifications are off'}
+            <Tag tone="accent">This device</Tag>
           </span>
           <span className="mt-0.5 block text-sm text-muted">{on ? 'This device is registered and will be alerted.' : 'Turn them on to be alerted on this device.'}</span>
         </span>
@@ -141,18 +146,18 @@ function Devices({ devices }: { devices: DevicesData }) {
     }
   };
   return (
-    <Panel title="Your devices" flush>
+    <Panel title="Registered devices" flush>
       {!list.length ? (
         <p className="px-4 py-4 text-sm text-muted">No devices yet. Turn notifications on from each phone or computer you want alerted on.</p>
       ) : (
         <ul className="divide-y divide-line">
           {list.map((d) => (
             <li key={d.id} className="flex min-h-14 items-center gap-3 px-4 py-2.5">
-              <Icon name="phone" className="size-5 text-muted" />
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-white/[0.06] text-muted"><Icon name="phone" className="size-5" /></span>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 font-medium">
                   <span className="truncate">{d.label}</span>
-                  {d.endpoint === mine && <span className="rounded-sm border border-line-strong px-1.5 text-xs font-normal text-muted">This device</span>}
+                  {d.endpoint === mine && <Tag tone="accent">This device</Tag>}
                 </div>
                 <div className="text-xs text-muted">
                   {d.lastError ? `Last delivery failed: ${d.lastError}` : d.lastUsedAt ? `Last alert ${formatWhen(d.lastUsedAt)}` : `Added ${formatWhen(d.createdAt)}`}
@@ -174,7 +179,7 @@ const DEFAULTS: NotificationSettings = { enabled: true, minSeverity: 'warning', 
 
 function Preferences() {
   const { data, error, loading } = useData(() => api.notificationSettings(), []);
-  if (loading) return <Panel title="What to send"><p className="text-muted">Loading…</p></Panel>;
+  if (loading) return <Panel><div className="space-y-3" role="status" aria-label="Loading preferences"><Skeleton className="h-5 w-1/2" /><Skeleton className="h-9 w-2/3" /><Skeleton className="h-9 w-1/2" /></div></Panel>;
   if (error || !data) return <ErrorNote error={error} />;
   return <PreferencesForm initial={data.settings} options={data.options} />;
 }
@@ -221,7 +226,7 @@ function PreferencesForm({ initial, options }: { initial: NotificationSettings; 
 
   const quiet = s.quietHours;
   return (
-    <Panel title="What to send">
+    <Panel>
       <div className="space-y-6">
         <div className="flex items-center gap-3">
           <div className="mr-auto">

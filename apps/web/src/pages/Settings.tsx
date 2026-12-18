@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { api, type Role } from '../lib/api';
 import { useAuth } from '../lib/auth';
-import { Button, Dot, ErrorNote, Field, formatTime, Input, linkCls, Notice, PageHeader, Panel, Select, toolbarSelectCls, useData } from '../components/ui';
+import { Avatar, Button, Dot, ErrorNote, Field, formatTime, Input, linkCls, Notice, PageHeader, Panel, Section, Select, Skeleton, Tag, toolbarSelectCls, useData } from '../components/ui';
 
 const ROLE_HELP: Record<Role, string> = {
   admin: 'Everything, including devices, users and settings',
@@ -14,7 +14,7 @@ export function SettingsPage() {
   return (
     <div>
       <PageHeader title="Settings" description="Users, sites and system status." />
-      <div className="space-y-6 p-4 sm:p-6">
+      <div className="space-y-10 px-4 pb-8 sm:px-8">
         <SystemPanel />
         <UsersPanel />
         <SitesPanel />
@@ -26,10 +26,18 @@ export function SettingsPage() {
 function SystemPanel() {
   const { data, error } = useData(() => api.systemInfo(), []);
   return (
-    <Panel title="System">
+    <Section layout="split" title="System" description="Health of the media gateway and the networks this server may reach.">
+    <Panel>
       <ErrorNote error={error} />
+      {!data && !error && (
+        <div className="space-y-3" aria-hidden>
+          <Skeleton className="h-4 w-2/3" />
+          <Skeleton className="h-4 w-1/2" />
+          <Skeleton className="h-4 w-3/5" />
+        </div>
+      )}
       {data && (
-        <dl className="grid grid-cols-[9rem_1fr] gap-x-6 gap-y-2.5 text-sm lg:grid-cols-[10rem_1fr_10rem_1fr]">
+        <dl className="grid grid-cols-[9rem_1fr] gap-x-6 gap-y-3 text-sm xl:grid-cols-[10rem_1fr_10rem_1fr]">
           <dt className="text-muted">Media gateway</dt>
           <dd className="flex items-center gap-2">
             <Dot tone={data.mediaGateway?.ok ? 'live' : 'off'} />
@@ -46,13 +54,14 @@ function SystemPanel() {
           <dt className="text-muted">Uptime</dt>
           <dd className="tabular">{Math.round((data.uptimeSec ?? 0) / 60)} min</dd>
           <dt className="text-muted">Allowed device networks</dt>
-          <dd className="tabular lg:col-span-3">{(data.networkPolicy?.allowedCidrs ?? []).join(', ')}</dd>
+          <dd className="tabular xl:col-span-3">{(data.networkPolicy?.allowedCidrs ?? []).join(', ')}</dd>
           {data.discoveryUnauthenticated && (
-            <dd className="sm:col-span-4"><Notice>Discovery is open without sign-in (development setting).</Notice></dd>
+            <dd className="col-span-2 xl:col-span-4"><Notice>Discovery is open without sign-in (development setting).</Notice></dd>
           )}
         </dl>
       )}
     </Panel>
+    </Section>
   );
 }
 
@@ -91,9 +100,10 @@ function UsersPanel() {
   };
 
   return (
-    <Panel title="Users">
-      <ErrorNote error={error ?? users.error} className="mb-4" />
-      <div className="scroll-thin -mx-4 -mt-4 overflow-x-auto">
+    <Section layout="split" title="Users" description="Who can sign in, and what each role can see. Viewers only see cameras you grant them.">
+    <Panel flush>
+      <ErrorNote error={error ?? users.error} className="m-4" />
+      <div className="scroll-thin overflow-x-auto">
         <table className="w-full text-left text-sm">
           <thead className="text-xs text-muted">
             <tr className="border-b border-line">
@@ -106,7 +116,14 @@ function UsersPanel() {
           <tbody className="divide-y divide-line">
             {users.data?.users.map((u) => (
               <tr key={u.id} className={u.disabled ? 'text-faint' : ''}>
-                <td className="whitespace-nowrap px-4 py-2">{u.username}{u.disabled && ' (disabled)'}</td>
+                <td className="whitespace-nowrap px-4 py-2">
+                  <span className="flex items-center gap-2.5">
+                    <Avatar name={u.username} size="sm" />
+                    {u.username}
+                    {u.id === me?.id && <Tag tone="accent">You</Tag>}
+                    {u.disabled && <Tag>Disabled</Tag>}
+                  </span>
+                </td>
                 <td className="px-4 py-2">
                   <select
                     value={u.role}
@@ -138,9 +155,9 @@ function UsersPanel() {
           </tbody>
         </table>
       </div>
-      {editing && <PermissionsEditor userId={editing} cameras={cams.data?.cameras ?? []} onDone={() => setEditing(null)} />}
+      {editing && <div className="px-4 pb-4"><PermissionsEditor userId={editing} cameras={cams.data?.cameras ?? []} onDone={() => setEditing(null)} /></div>}
 
-      <form onSubmit={create} className="mt-5 grid items-start gap-3 border-t border-line pt-5 sm:grid-cols-[1fr_1fr_12rem_auto]">
+      <form onSubmit={create} className="grid items-start gap-3 border-t border-line p-4 sm:grid-cols-[1fr_1fr_12rem_auto]">
         <Field label="New username"><Input value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} required /></Field>
         <Field label="Password" hint="At least 10 characters"><Input type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} autoComplete="new-password" required /></Field>
         <Field label="Role" hint={ROLE_HELP[form.role]}>
@@ -153,6 +170,7 @@ function UsersPanel() {
         <Button type="submit" variant="primary" busy={busy} className="sm:mt-[1.625rem]">Create user</Button>
       </form>
     </Panel>
+    </Section>
   );
 }
 
@@ -179,7 +197,7 @@ function PermissionsEditor({ userId, cameras, onDone }: { userId: string; camera
     }
   };
   return (
-    <div className="mt-4 rounded-md border border-line bg-canvas p-4">
+    <div className="mt-4 rounded-lg border border-line bg-black/25 p-4">
       <h3 className="mb-3 text-sm font-semibold">Camera access</h3>
       <ul className="scroll-thin max-h-80 divide-y divide-line overflow-auto text-sm">
         {cameras.map((c) => (
@@ -228,12 +246,10 @@ function SitesPanel() {
   };
 
   return (
-    <Panel title="Sites and edge agents">
-      <p className="mb-4 max-w-3xl text-sm text-muted">
-        A remote site runs the UNOview edge agent inside its own network. The agent discovers and talks to cameras locally and connects out to this server, so no camera ports are opened to the internet.
-      </p>
+    <Section layout="split" title="Sites and edge agents" description="A remote site runs the UNOview edge agent inside its own network. The agent talks to cameras locally and connects out to this server, so no camera ports are opened to the internet.">
+    <Panel>
       <ErrorNote error={error ?? sites.error} className="mb-4" />
-      <ul className="divide-y divide-line rounded-md border border-line">
+      <ul className="divide-y divide-line rounded-lg border border-line bg-black/20">
         {sites.data?.sites.map((s) => (
           <li key={s.id} className="flex min-h-12 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 text-sm">
             <span className="min-w-40 flex-1">{s.name}</span>
@@ -251,17 +267,18 @@ function SitesPanel() {
         ))}
       </ul>
       {token && (
-        <div className="mt-4 rounded-md border border-accent/40 bg-accent/10 p-3 text-sm">
+        <div className="mt-4 rounded-lg border border-accent/40 bg-accent/10 p-3.5 text-sm">
           <p>Agent token for {token.site}. Copy it into the agent’s EDGE_TOKEN setting now; it is not shown again.</p>
-          <code className="mt-2 block break-all rounded-sm bg-canvas px-2 py-1.5 text-xs">{token.token}</code>
+          <code className="mt-2 block select-all break-all rounded-sm bg-black/40 px-2.5 py-2 font-mono text-xs">{token.token}</code>
         </div>
       )}
-      <form onSubmit={createEdgeSite} className="mt-4 flex flex-wrap items-end gap-3">
+      <form onSubmit={createEdgeSite} className="mt-5 flex flex-wrap items-end gap-3 border-t border-line pt-5">
         <div className="min-w-64">
           <Field label="New remote site"><Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Warehouse, Gurugram" required /></Field>
         </div>
-        <Button type="submit">Create site and token</Button>
+        <Button type="submit" variant="primary">Create site and token</Button>
       </form>
     </Panel>
+    </Section>
   );
 }

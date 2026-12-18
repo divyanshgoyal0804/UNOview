@@ -1,6 +1,6 @@
 /** Attendance table with filters and export, manual check-in/out, sighting review and correction requests. */
 import { useState, type FormEvent } from 'react';
-import { Button, ErrorNote, Field, Input, Notice, Segmented, Select, toolbarSelectCls, useData, usePoll } from '../../components/ui';
+import { Button, Empty, FaceThumb, ErrorNote, Field, Input, linkCls, Notice, Panel, Segmented, Select, Tag, Toolbar, ToolbarSpacer, toolbarSelectCls, useData, usePoll } from '../../components/ui';
 import { Dialog, Resource, Table, useAction } from '../../components/wfui';
 import { clock, STATUS_LABEL, todayIn, useWf, words, zonedIso, type AttendanceRow, type Correction, type EntryEvent, type Visit } from '../../lib/wf';
 import { AttendanceTable } from './AttendanceTable';
@@ -20,7 +20,8 @@ export function AttendancePage() {
   const [view, setView] = useState<View>(views[0]?.value ?? 'records');
   return (
     <>
-      {views.length > 1 && <div className="overflow-x-auto"><Segmented label="Attendance view" value={view} onChange={setView} options={views} /></div>}
+      {views.length > 1 && <div className="scroll-thin overflow-x-auto"><Segmented label="Attendance view" value={view} onChange={setView} options={views} /></div>}
+      {!views.length && <Empty icon="rules" title="No attendance access">Your role cannot view or record attendance.</Empty>}
       {view === 'records' && <Records />}
       {view === 'record' && <ManualRecord />}
       {view === 'review' && <Review />}
@@ -40,9 +41,9 @@ function Records() {
 
   return (
     <>
-      <div className="flex flex-wrap items-end gap-3">
-        <label className="text-xs text-muted">From<Input type="date" value={f.from} max={f.to} onChange={(e) => e.target.value && set({ from: e.target.value })} /></label>
-        <label className="text-xs text-muted">To<Input type="date" value={f.to} min={f.from} max={today} onChange={(e) => e.target.value && set({ to: e.target.value })} /></label>
+      <Toolbar>
+        <label className="flex items-center gap-2 text-sm text-muted">From<Input type="date" value={f.from} max={f.to} onChange={(e) => e.target.value && set({ from: e.target.value })} className="!w-auto" /></label>
+        <label className="flex items-center gap-2 text-sm text-muted">To<Input type="date" value={f.to} min={f.from} max={today} onChange={(e) => e.target.value && set({ to: e.target.value })} className="!w-auto" /></label>
         <select aria-label="Department" className={toolbarSelectCls} value={f.departmentId} onChange={(e) => set({ departmentId: e.target.value })}>
           <option value="">All departments</option>
           {structure.departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
@@ -51,15 +52,15 @@ function Records() {
           <option value="">All statuses</option>
           {['present', 'late', 'half_day', 'absent', 'incomplete', 'pending_verification', 'on_leave', 'holiday', 'weekly_off', 'expected'].map((s) => <option key={s} value={s}>{STATUS_LABEL[s]!.label}</option>)}
         </select>
-        <Input aria-label="Search employees" placeholder="Name or employee ID" value={f.q} onChange={(e) => set({ q: e.target.value })} className="!w-56" />
-        <span className="flex-1" />
+        <Input aria-label="Search employees" placeholder="Search name or employee ID" value={f.q} onChange={(e) => set({ q: e.target.value })} className="!w-full sm:!w-56" />
+        <ToolbarSpacer />
         {can('reports.read') && (
           <>
-            <a className="text-sm font-medium text-accent hover:underline" href={api.url('/export/attendance', { ...query, format: 'csv' })} download>Export CSV</a>
-            <a className="text-sm font-medium text-accent hover:underline" href={api.url('/export/attendance', { ...query, format: 'xlsx' })} download>Export Excel</a>
+            <a className={`${linkCls} px-2`} href={api.url('/export/attendance', { ...query, format: 'csv' })} download>Export CSV</a>
+            <a className={`${linkCls} px-2`} href={api.url('/export/attendance', { ...query, format: 'xlsx' })} download>Export Excel</a>
           </>
         )}
-      </div>
+      </Toolbar>
       <Resource state={data}>
         {(d) => (
           <>
@@ -74,7 +75,7 @@ function Records() {
           </>
         )}
       </Resource>
-      <p className="text-xs text-faint">Times show presence on the premises, from entry and exit records. They are not proof of work performed.</p>
+      <p className="max-w-2xl text-xs text-faint">Times show presence on the premises, from entry and exit records. They are not proof of work performed.</p>
     </>
   );
 }
@@ -95,8 +96,9 @@ function ManualRecord() {
       setTime('');
     });
   return (
-    <div className="max-w-lg space-y-4">
-      <p className="text-muted">For employees who do not use camera recognition, or when a camera missed someone.</p>
+    <Panel title="Manual check-in or check-out" className="max-w-xl">
+    <div className="space-y-4">
+      <p className="text-sm text-muted">For employees who do not use camera recognition, or when a camera missed someone.</p>
       <EmployeePicker value={employee} onChange={setEmployee} />
       <Field label="Time today" hint="Leave empty to record the current time.">
         <Input type="time" value={time} onChange={(e) => setTime(e.target.value)} />
@@ -106,8 +108,9 @@ function ManualRecord() {
         <Button disabled={!employee} busy={action.busy} onClick={() => record('out')}>Check out</Button>
       </div>
       <ErrorNote error={action.error} />
-      {done && <p role="status" className="text-sm text-muted">{done}</p>}
+      {done && <p role="status"><Tag tone="live">{done}</Tag></p>}
     </div>
+    </Panel>
   );
 }
 
@@ -130,10 +133,10 @@ function Review() {
 
   return (
     <>
-      <div className="flex flex-wrap items-center gap-3">
+      <Toolbar>
         <Segmented label="Which sightings" value={filter} onChange={setFilter} options={[{ value: 'pending', label: 'Uncertain matches' }, { value: 'unidentified', label: 'Unidentified' }, { value: 'all', label: 'All' }]} />
         {filter !== 'pending' && <Input aria-label="Date" type="date" value={date} onChange={(e) => e.target.value && setDate(e.target.value)} className="!w-auto" />}
-      </div>
+      </Toolbar>
       <Notice>A camera never names an unregistered person. Link a sighting to a visit or an employee only when you can verify who it was.</Notice>
       <ErrorNote error={action.error} />
       <Resource state={events}>
@@ -149,13 +152,13 @@ function Review() {
                 e.direction === 'seen' ? 'Seen' : e.direction === 'in' ? 'In' : 'Out',
                 e.faces > 0 ? (
                   <button type="button" onClick={() => setFaces(e)} className="flex items-center gap-2 rounded-md text-left text-xs text-accent hover:underline" aria-label={`Show ${e.faces} pictures of this person`}>
-                    <img src={api.url(`/events/${e.id}/faces/0`)} alt="" loading="lazy" className="size-12 rounded-md border border-line object-cover" />
-                    {e.faces > 1 && <span>+{e.faces - 1}</span>}
+                    <FaceThumb src={api.url(`/events/${e.id}/faces/0`)} size="md" />
+                    {e.faces > 1 && <Tag tone="accent">+{e.faces - 1}</Tag>}
                   </button>
                 ) : (
                   <span className="text-faint">—</span>
                 ),
-                e.employeeName ? `${e.employeeName}${e.review === 'pending' ? ' (suggested)' : ''}` : (e.visitorName ?? 'Unidentified'),
+                e.employeeName ? <span className="flex items-center gap-2">{e.employeeName}{e.review === 'pending' && <Tag tone="warn">Suggested</Tag>}</span> : e.visitorName ? e.visitorName : <Tag tone="warn">Unidentified</Tag>,
                 <span className="capitalize text-muted">{words(e.identity)}{e.score !== null ? ` ${e.score.toFixed(2)}` : ''}{e.suppressed ? ' · duplicate' : ''}</span>,
                 assigning === e.id ? (
                   <div className="flex min-w-64 flex-col gap-2">
@@ -184,11 +187,11 @@ function Review() {
         <Dialog title={`Unidentified person · ${faces.cameraName ?? ''} · ${clock(faces.at, org.timezone)}`} onClose={() => setFaces(null)} wide>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             {Array.from({ length: faces.faces }, (_, i) => (
-              <img key={i} src={api.url(`/events/${faces.id}/faces/${i}`)} alt={`Picture ${i + 1} of ${faces.faces}`} className="aspect-square w-full rounded-md border border-line object-cover" />
+              <img key={i} src={api.url(`/events/${faces.id}/faces/${i}`)} alt={`Picture ${i + 1} of ${faces.faces}`} className="aspect-square w-full rounded-xl object-cover shadow-[inset_0_0_0_1px_rgb(255_255_255/0.1)]" />
             ))}
           </div>
           <p className="mt-3 text-xs text-muted">Clearest first. Viewing is recorded in the audit log. Use Identify to link this sighting to a visitor or employee once you know who it was.</p>
-          <div className="mt-3 flex gap-2">
+          <div className="mt-4 flex justify-end gap-2">
             <Button
               variant="danger"
               busy={action.busy}
@@ -291,7 +294,7 @@ export function CorrectionForm({ onSubmit, submitLabel }: { onSubmit: (body: Rec
       <ErrorNote error={action.error} />
       <div className="flex items-center gap-3">
         <Button type="submit" variant="primary" busy={action.busy}>{submitLabel}</Button>
-        {sent && <span role="status" className="text-sm text-muted">Saved.</span>}
+        {sent && <Tag tone="live" className="[&]:inline-flex"><span role="status">Saved</span></Tag>}
       </div>
     </form>
   );

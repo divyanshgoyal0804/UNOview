@@ -1,7 +1,7 @@
 /** Who is inside now: branch → site → building → floor → zone, with camera health and manual reconciliation. */
 import { useState, type FormEvent } from 'react';
 import { ColumnChart } from '../../components/charts';
-import { Button, Dot, Empty, ErrorNote, Field, Input, Notice, Panel, useData, usePoll } from '../../components/ui';
+import { Button, Dot, Empty, ErrorNote, Field, Input, Notice, Panel, Section, Tag, useData, usePoll } from '../../components/ui';
 import { Dialog, FreshnessNote, Resource, Stat, Stats, Table, useAction } from '../../components/wfui';
 import { clock, useWf, type Location, type Occupancy, type SiteOccupancy } from '../../lib/wf';
 
@@ -22,16 +22,16 @@ function Tree({ locations, parentId, counts }: { locations: Location[]; parentId
           <li key={l.id} className="py-1">
             <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
               <span>
-                {l.name} <span className="text-xs text-faint">{l.kind}{l.restricted ? ' · restricted' : ''}</span>
+                {l.name} <span className="text-xs text-faint">{l.kind}</span>{l.restricted && <Tag tone="warn" className="ml-2">Restricted</Tag>}
               </span>
               <span className="inline-flex items-center gap-2 tabular">
-                {over && <><Dot tone="alert" /><span className="text-alert">Over capacity</span></>}
+                {over && <><Dot tone="alert" /><Tag tone="alert">Over capacity</Tag></>}
                 {n}{l.capacity !== null && <span className="text-faint">/ {l.capacity}</span>}
               </span>
             </div>
             {l.capacity !== null && (
-              <div className="mt-1 h-1.5 rounded-[3px] bg-raised" aria-hidden>
-                <div className={`h-1.5 rounded-[3px] ${over ? 'bg-alert' : 'bg-accent'}`} style={{ width: `${Math.min(100, (n / l.capacity) * 100)}%` }} />
+              <div className="mt-1.5 h-1.5 rounded-full bg-raised" aria-hidden>
+                <div className={`h-1.5 rounded-full ${over ? 'bg-alert' : 'bg-accent'}`} style={{ width: `${Math.min(100, (n / l.capacity) * 100)}%` }} />
               </div>
             )}
             <Tree locations={locations} parentId={l.id} counts={counts} />
@@ -80,11 +80,11 @@ export function OccupancyPage() {
             {structure.branches
               .filter((b) => o.sites.some((s) => s.branchId === b.id))
               .map((b) => (
-                <section key={b.id} className="space-y-3">
-                  <h2 className="text-base font-semibold">
-                    {structure.organisation.name} › {b.name}{' '}
-                    <span className="tabular text-muted">({o.sites.filter((s) => s.branchId === b.id).reduce((n, s) => n + s.total, 0)} inside)</span>
-                  </h2>
+                <Section
+                  key={b.id}
+                  title={`${structure.organisation.name}, ${b.name}`}
+                  actions={<Tag tone="accent" className="tabular">{o.sites.filter((s) => s.branchId === b.id).reduce((n, s) => n + s.total, 0)} inside</Tag>}
+                >
                   <div className="grid gap-4 xl:grid-cols-2">
                     {o.sites.filter((s) => s.branchId === b.id).map((site) => (
                       <Panel key={site.siteId} title={`${site.siteName}: ${site.total} inside`} actions={can('occupancy.correct') ? <Button variant="ghost" onClick={() => setCorrecting(site)}>Correct count</Button> : undefined}>
@@ -101,7 +101,7 @@ export function OccupancyPage() {
                             <li key={c.cameraId} className="flex items-center gap-2">
                               <Dot tone={c.online ? 'live' : 'off'} />
                               <span className="truncate">{c.name}</span>
-                              <span className="ml-auto text-xs capitalize text-muted">{c.mode} · {c.online ? 'online' : 'not reporting'}</span>
+                              <span className="ml-auto text-xs text-muted"><span className="capitalize">{c.mode}</span> · {c.online ? 'Online' : 'Not reporting'}</span>
                             </li>
                           ))}
                           {!o.cameras.some((c) => c.siteId === site.siteId) && <li className="text-muted">No attendance cameras configured.</li>}
@@ -129,7 +129,7 @@ export function OccupancyPage() {
                       </Panel>
                     ))}
                   </div>
-                </section>
+                </Section>
               ))}
             {correcting && (
               <Dialog title={`Correct the count at ${correcting.siteName}`} onClose={() => setCorrecting(null)}>
@@ -158,7 +158,7 @@ function CorrectionDialog({ site, onDone }: { site: SiteOccupancy; onDone: () =>
       <Field label="Unidentified people inside"><Input type="number" min={0} required value={count} onChange={(e) => setCount(e.target.value)} /></Field>
       <Field label="Reason"><Input required minLength={3} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
       <ErrorNote error={action.error} />
-      <Button type="submit" variant="primary" busy={action.busy}>Save</Button>
+      <div className="mt-5 flex justify-end"><Button type="submit" variant="primary" busy={action.busy}>Save correction</Button></div>
     </form>
   );
 }

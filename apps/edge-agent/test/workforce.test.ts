@@ -451,7 +451,10 @@ describe('workforce pipeline', () => {
 
   it('sends a sighting of a stranger who only stands in view (no crossing)', async () => {
     const r = start({ cameras: [cam()], face: withFaces, capture: { maxShots: 5 } });
-    await walk([{ x: 200, value: 200, from: 200, to: 210 }]);
+    const t0 = Date.now();
+    await walk([{ x: 200, value: 200, from: 200, to: 210 }], 'cam1', t0);
+    expect(r.shots).toEqual([]); // still in view and not lingering: the pictures wait for a possible crossing
+    await walk([], 'cam1', t0 + 2500); // they leave without crossing
     await until(() => r.shots.length === 1);
     expect(r.events).toEqual([]);
     const s = r.shots[0]!;
@@ -466,7 +469,9 @@ describe('workforce pipeline', () => {
 
   it('a monitoring camera with capture reports a stranger as a sighting', async () => {
     const r = start({ cameras: [cam({ mode: 'monitoring', line: null })], face: withFaces, capture: { maxShots: 5 } });
-    await walk([{ x: 200, value: 200, from: 200, to: 210 }]);
+    const t0 = Date.now();
+    await walk([{ x: 200, value: 200, from: 200, to: 210 }], 'cam1', t0);
+    await walk([], 'cam1', t0 + 2500);
     await until(() => r.shots.length === 1);
     expect(r.shots[0]).toMatchObject({ sighting: true, identity: 'unknown' });
     expect(r.events).toEqual([]);
@@ -474,13 +479,26 @@ describe('workforce pipeline', () => {
 
   it('a matched person standing in view gets one sighting of matchedShots pictures per 30 minutes', async () => {
     const r = start({ cameras: [cam()], face: withFaces, capture: { maxShots: 6, matchedShots: 2 } });
-    await walk([{ x: 200, value: 255, from: 200, to: 210 }]);
+    const t0 = Date.now();
+    await walk([{ x: 200, value: 255, from: 200, to: 210 }], 'cam1', t0);
+    await walk([], 'cam1', t0 + 2500);
     await until(() => r.shots.length === 1);
     expect(r.shots[0]).toMatchObject({ sighting: true, identity: 'matched', employeeId: ASHA });
     expect(r.shots[0]!.images).toHaveLength(2);
-    await walk([{ x: 400, value: 255, from: 200, to: 210 }], 'cam1', Date.now() + 10 * 60_000);
+    await walk([{ x: 400, value: 255, from: 200, to: 210 }], 'cam1', t0 + 10 * 60_000);
+    await walk([], 'cam1', t0 + 10 * 60_000 + 2500);
     await new Promise((res) => setTimeout(res, 300));
     expect(r.shots).toHaveLength(1);
+  });
+
+  it('someone who stays in view for a while (at a desk) gets a sighting without leaving', async () => {
+    const r = start({ cameras: [cam({ mode: 'monitoring', line: null })], face: withFaces, capture: { maxShots: 5 } });
+    const t0 = Date.now();
+    await walk([{ x: 200, value: 200, from: 200, to: 205 }], 'cam1', t0);
+    expect(r.shots).toEqual([]);
+    await walk([{ x: 200, value: 200, from: 205, to: 210 }], 'cam1', t0 + 21_000);
+    await until(() => r.shots.length === 1);
+    expect(r.shots[0]).toMatchObject({ sighting: true });
   });
 
   it('setConfig uses face.samples for matching', async () => {
@@ -502,6 +520,18 @@ describe('workforce pipeline', () => {
     expect(stats[0]).toMatchObject({ cameraId: 'cam1', used: 0 });
     expect(stats[0]!.rejected['too small']).toBeGreaterThan(0);
     expect(r.manager.takeFaceStats()).toEqual([]); // counters reset once taken
+  });
+
+  it('a stranger whose face attempts run out before reaching the line still has the pictures on the crossing', async () => {
+    // maxShots 1 -> only 8 face attempts, used up long before this slow walker reaches the line.
+    const r = start({ cameras: [cam()], face: withFaces, capture: { maxShots: 1 } });
+    const t0 = Date.now();
+    await walk([{ x: 200, value: 200, from: 60, to: 140 }], 'cam1', t0);
+    await walk([{ x: 200, value: 200, from: 150, to: 330 }], 'cam1', t0 + 2250);
+    await until(() => r.events.length === 1);
+    await until(() => r.shots.length >= 1);
+    expect(r.shots[0]!.eventId).toBe(r.events[0]!.eventId);
+    expect(r.shots[0]!.sighting).toBeUndefined();
   });
 
   it('counts people without any face processing when recognition is disabled', async () => {

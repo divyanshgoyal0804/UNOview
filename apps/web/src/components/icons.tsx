@@ -94,6 +94,34 @@ const paths: Record<string, ReactNode> = {
   edit: <path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4" />,
   arrowLeft: <path d="M19 12H5M11 6l-6 6 6 6" />,
   check: <path d="M5 12.5l4.5 4.5L19 7.5" />,
+  search: (
+    <>
+      <circle cx="11" cy="11" r="6.5" />
+      <path d="M20.5 20.5l-4.9-4.9" />
+    </>
+  ),
+  rail: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="3" />
+      <path d="M15 4v16" />
+    </>
+  ),
+  grid: <path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z" />,
+  user: (
+    <>
+      <circle cx="12" cy="8.5" r="3.5" />
+      <path d="M5 20a7 7 0 0 1 14 0" />
+    </>
+  ),
+  arrowIn: <path d="M5 12h12M12 6l6 6-6 6" />,
+  arrowOut: <path d="M19 12H7M12 6l-6 6 6 6" />,
+  eye: (
+    <>
+      <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" />
+      <circle cx="12" cy="12" r="2.8" />
+    </>
+  ),
+  focus: <path d="M9 4H5a1 1 0 0 0-1 1v4M15 4h4a1 1 0 0 1 1 1v4M9 20H5a1 1 0 0 1-1-1v-4M15 20h4a1 1 0 0 0 1-1v-4M9 12h6" />,
 };
 
 export function Icon({ name, className = 'size-5' }: { name: string; className?: string }) {
@@ -104,13 +132,19 @@ export function Icon({ name, className = 'size-5' }: { name: string; className?:
   );
 }
 
-/** UNOview mark: a "U" whose counter is a lens. */
+/** UNOview mark: a "U" whose counter is a lens, on an ion-cyan tile. */
 export function Logo({ className = 'size-8' }: { className?: string }) {
   return (
     <svg viewBox="0 0 64 64" className={className} aria-hidden>
-      <rect width="64" height="64" rx="15" fill="#8e9dff" />
-      <path d="M19 15v19a13 13 0 0 0 26 0V15" fill="none" stroke="#0c1033" strokeWidth="7" strokeLinecap="round" strokeLinejoin="round" />
-      <circle cx="32" cy="30" r="4.6" fill="#0c1033" />
+      <defs>
+        <linearGradient id="uv-logo" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#8fe2ff" />
+          <stop offset="1" stopColor="#3aa6ff" />
+        </linearGradient>
+      </defs>
+      <rect width="64" height="64" rx="18" fill="url(#uv-logo)" />
+      <path d="M19 15v19a13 13 0 0 0 26 0V15" fill="none" stroke="#021923" strokeWidth="7" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="32" cy="30" r="4.6" fill="#021923" />
     </svg>
   );
 }

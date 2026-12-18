@@ -26,6 +26,12 @@ const APPEARANCE_FRAMES = 8;
 const SIGHTING_COOLDOWN_MS = 30 * 60_000;
 /** Frames to wait after a match before sending a sighting, giving a crossing the chance to take the pictures. */
 const SIGHTING_HOLD_HITS = 3;
+/**
+ * While a person is still in view, a sighting is only sent after they have stayed this long without crossing a line
+ * (someone at a desk). Anyone walking towards a line keeps their pictures for the crossing; people who leave without
+ * crossing are reported when their track ends.
+ */
+const SIGHTING_LINGER_MS = 20_000;
 const BACKOFF_MIN_MS = 2000;
 const BACKOFF_MAX_MS = 60_000;
 
@@ -57,6 +63,9 @@ interface TrackState {
   sightingDone: boolean;
   /** `hits` when the person was first positively identified. */
   matchedAtHit: number | null;
+  /** Frame times of the first and latest analysed frame with this person. */
+  firstAt: number | null;
+  lastAt: number | null;
 }
 
 class CameraPipeline {
@@ -143,13 +152,15 @@ class CameraPipeline {
 
   private state(track: Track): TrackState {
     let st = this.states.get(track.id);
-    if (!st) this.states.set(track.id, (st = { side: 0, point: null, voter: null, pending: null, seenReported: false, lastEmitted: {}, hits: 0, shots: [], appearance: new SignatureAccumulator(), sightingDone: false, matchedAtHit: null }));
+    if (!st) this.states.set(track.id, (st = { side: 0, point: null, voter: null, pending: null, seenReported: false, lastEmitted: {}, hits: 0, shots: [], appearance: new SignatureAccumulator(), sightingDone: false, matchedAtHit: null, firstAt: null, lastAt: null }));
     return st;
   }
 
   private observe(track: Track, frame: Frame): void {
     const st = this.state(track);
     st.hits++;
+    st.firstAt ??= frame.at;
+    st.lastAt = frame.at;
     this.maybeSighting(st);
     if (st.appearance.count < APPEARANCE_FRAMES) st.appearance.add(appearanceSignature(frame, track.box));
     const point: [number, number] = [track.point[0] / frame.width, track.point[1] / frame.height];
@@ -330,6 +341,7 @@ class CameraPipeline {
    */
   private maybeSighting(st: TrackState): void {
     if (st.sightingDone || !st.shots.length) return;
+    if (st.firstAt === null || st.lastAt === null || st.lastAt - st.firstAt < SIGHTING_LINGER_MS) return;
     const matched = st.matchedAtHit !== null && st.hits >= st.matchedAtHit + SIGHTING_HOLD_HITS;
     if (matched || (st.voter && st.voter.attempts >= this.mgr.maxAttempts)) this.sighting(st);
   }

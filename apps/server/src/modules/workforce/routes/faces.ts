@@ -11,8 +11,8 @@ export async function workforceFaceRoutes(app: FastifyInstance, ctx: AppContext)
 
   app.get(`${base}/faces/groups`, auth, async (req) => {
     const access = await guard(ctx, req, 'events.review');
-    const q = parse(z.object({ branchId: z.guid().optional(), limit: z.coerce.number().int().min(1).max(200).default(50), offset: z.coerce.number().int().min(0).default(0) }), req.query);
-    return faces.groups(access, { branchIds: branchScope(access, q.branchId), limit: q.limit, offset: q.offset });
+    const q = parse(z.object({ branchId: z.guid().optional(), limit: z.coerce.number().int().min(1).max(200).default(50), offset: z.coerce.number().int().min(0).default(0), labelled: z.enum(['all', 'labelled', 'unlabelled']).default('unlabelled') }), req.query);
+    return faces.groups(access, { branchIds: branchScope(access, q.branchId), limit: q.limit, offset: q.offset, labelled: q.labelled });
   });
 
   app.get(`${base}/faces/groups/:id`, auth, async (req) => {
@@ -44,6 +44,23 @@ export async function workforceFaceRoutes(app: FastifyInstance, ctx: AppContext)
     const { groupIds } = parse(z.object({ groupIds: z.array(z.guid()).min(1).max(50) }), req.body);
     await faces.merge(access, id, groupIds);
     await log(ctx, req, access, 'face_group_merged', id, { groupIds });
+    return { ok: true };
+  });
+
+  app.post(`${base}/faces/groups/:id/label`, auth, async (req) => {
+    const access = await guard(ctx, req, 'events.review');
+    const id = idParam(req);
+    const input = parse(z.object({ label: z.string().trim().min(1).max(80), kind: z.enum(['visitor', 'contractor', 'other']) }), req.body);
+    await faces.label(access, id, input, access.user.id);
+    await log(ctx, req, access, 'face_group_labelled', id, { label: input.label, kind: input.kind });
+    return { ok: true };
+  });
+
+  app.delete(`${base}/faces/groups/:id/label`, auth, async (req) => {
+    const access = await guard(ctx, req, 'events.review');
+    const id = idParam(req);
+    await faces.label(access, id, null, access.user.id);
+    await log(ctx, req, access, 'face_group_unlabelled', id);
     return { ok: true };
   });
 
