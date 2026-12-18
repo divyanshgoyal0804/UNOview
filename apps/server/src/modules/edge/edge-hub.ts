@@ -12,6 +12,8 @@ import {
   type AnalyticsStatus,
   type DeviceEvent,
   type WatchState,
+  type FaceCropInput,
+  type FaceEmbedCropsResult,
   type FaceExtractResult,
   type WorkforceConfig,
   type WorkforceStatus,
@@ -24,7 +26,7 @@ import { notFound, unavailable } from '../../lib/errors.js';
 import { EdgeMediaGateway } from '../media/edge-media-gateway.js';
 import { parseDeviceEvent } from '../alerts/event-schema.js';
 
-const TIMEOUTS: Partial<Record<RpcMethod, number>> = { discover: 25_000, probe: 90_000, searchRecordings: 90_000 };
+const TIMEOUTS: Partial<Record<RpcMethod, number>> = { discover: 25_000, probe: 90_000, searchRecordings: 90_000, faceEmbedCrops: 180_000 };
 
 /** What central does with edge-originated messages (wired to the EventService in app.ts). */
 export interface EdgeEventSink {
@@ -196,15 +198,21 @@ export class EdgeConnection {
     return this.call('faceExtract', [jpegBase64]);
   }
 
+  faceEmbedCrops(items: FaceCropInput[], model: string): Promise<FaceEmbedCropsResult> {
+    return this.call('faceEmbedCrops', [items, model]);
+  }
+
   call(method: RpcMethod, params: unknown[]): Promise<any> {
     const id = randomBytes(8).toString('hex');
+    const wire = encodeMessage({ type: 'req', id, method, params });
+    if (Buffer.byteLength(wire) > 8 * 1024 * 1024) return Promise.reject(unavailable('edge message exceeds the transport limit'));
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(unavailable(`edge agent did not answer ${method} in time`));
       }, TIMEOUTS[method] ?? 30_000);
       this.pending.set(id, { resolve, reject, timer });
-      this.socket.send(encodeMessage({ type: 'req', id, method, params }));
+      this.socket.send(wire);
     });
   }
 }
@@ -303,6 +311,18 @@ export class EdgeHub {
     const conn = this.connections.get(siteId);
     if (!conn) return Promise.reject(unavailable('the edge agent for this site is offline'));
     return conn.faceExtract(jpegBase64);
+  }
+
+  faceEmbedCrops(siteId: string, items: FaceCropInput[], model: string): Promise<FaceEmbedCropsResult> {
+    const conn = this.connections.get(siteId);
+    if (!conn) return Promise.reject(unavailable('the edge agent for this site is offline'));
+    return conn.faceEmbedCrops(items, model);
+  }
+
+  /** Opaque connection identity. Capabilities from a previous socket must never authorise an RPC. */
+  workforceSession(siteId: string): object | null {
+    const client = this.connections.get(siteId);
+    return client?.hello ? client : null;
   }
 
   isOnline(siteId: string): boolean {

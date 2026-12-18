@@ -71,6 +71,7 @@ export function OccupancyPage() {
               <Stat label="Peak today" value={t.peak} />
               <Stat label="Entries today" value={t.entries} />
               <Stat label="Exits today" value={t.exits} />
+              {t.inView && <Stat label="In view on inside cameras (estimate)" value={t.inView.people} />}
             </Stats>
             {t.unattributedExits > 0 && (
               <Notice>{t.unattributedExits} exit(s) could not be matched to a person, so some people listed below may already have left. The head count already allows for this.</Notice>

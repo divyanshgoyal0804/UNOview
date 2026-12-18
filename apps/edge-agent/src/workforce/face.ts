@@ -1,5 +1,5 @@
 /**
- * Face detection (YuNet), alignment, quality gating and embedding (SFace) on CPU through onnxruntime.
+ * Face detection (YuNet), alignment, quality gating and embedding (SFace or AuraFace) on CPU through onnxruntime.
  * No liveness / anti-spoofing is performed: a good photograph held up to a camera can be matched.
  */
 import type { Frame } from '../analytics/types.js';
@@ -27,8 +27,13 @@ export interface FaceEngine {
   /** Faces inside `region` of the frame, in frame coordinates. */
   detect(frame: Frame, region: Box): Promise<DetectedFace[]>;
   quality(frame: Frame, face: DetectedFace, opts: QualityOptions): Quality;
-  /** L2-normalised embedding of the aligned face. */
-  embed(frame: Frame, face: DetectedFace): Promise<Float32Array>;
+  /** L2-normalised embedding of the aligned face, by `model` (default: the current one). */
+  embed(frame: Frame, face: DetectedFace, model?: string): Promise<Float32Array>;
+  /** The embedding model in use. */
+  readonly model?: string;
+  readonly busy?: boolean;
+  /** Make `model` the one used by default: loads it, then releases the previous. Throws if it cannot be loaded (the previous stays). */
+  setModel?(model: string): Promise<void>;
   close?(): Promise<void>;
 }
 
@@ -151,7 +156,7 @@ export function alignFace(frame: Frame, landmarks: readonly Point[]): Uint8Array
       const dy = y - md[1];
       const sx = (a * dx + b * dy) / det + ms[0];
       const sy = (-b * dx + a * dy) / det + ms[1];
-      for (let c = 0; c < 3; c++) out[(y * ALIGNED + x) * 3 + c] = sample(frame, sx, sy, c);
+      for (let c = 0; c < 3; c++) out[(y * ALIGNED + x) * 3 + c] = Math.round(sample(frame, sx, sy, c));
     }
   }
   return out;
@@ -161,7 +166,7 @@ export function alignFace(frame: Frame, landmarks: readonly Point[]): Uint8Array
 export function assessQuality(frame: Frame, face: DetectedFace, aligned: Uint8Array, opts: QualityOptions): Quality {
   const { box, landmarks } = face;
   const facePx = Math.round(Math.min(box.x2 - box.x1, box.y2 - box.y1));
-  if (face.score < 0.8) return { ok: false, reason: 'unclear or obstructed' };
+  if (face.score < 0.7) return { ok: false, reason: 'unclear or obstructed' };
   if (facePx < opts.minFacePx) return { ok: false, reason: 'too small' };
   if (box.x1 <= 1 || box.y1 <= 1 || box.x2 >= frame.width - 1 || box.y2 >= frame.height - 1) return { ok: false, reason: 'cut off at the picture edge' };
   const [le, re, nose] = landmarks as [Point, Point, Point];
@@ -194,7 +199,7 @@ export function assessQuality(frame: Frame, face: DetectedFace, aligned: Uint8Ar
   return { ok: true, facePx, sharpness: Math.round(sharpness), brightness: Math.round(brightness) };
 }
 
-interface OrtSession {
+export interface OrtSession {
   run(feeds: Record<string, unknown>): Promise<Record<string, { data: ArrayLike<number> }>>;
   inputNames: readonly string[];
   outputNames: readonly string[];
@@ -205,14 +210,91 @@ export interface OrtModule {
   Tensor: new (type: 'float32', data: Float32Array, dims: number[]) => unknown;
 }
 
+/** `raw255`: RGB 0..255 as OpenCV feeds SFace. `norm127`: (x - 127.5) / 127.5, the InsightFace/ArcFace convention. */
+export type Preprocess = 'raw255' | 'norm127';
+
+/** Planar RGB float tensor (1x3x112x112, without the batch dimension) of an aligned 112x112 RGB face. */
+export function embeddingTensor(aligned: Uint8Array, kind: Preprocess): Float32Array {
+  const plane = ALIGNED * ALIGNED;
+  const tensor = new Float32Array(3 * plane);
+  for (let i = 0; i < plane; i++) {
+    for (let c = 0; c < 3; c++) {
+      const v = aligned[i * 3 + c]!;
+      tensor[c * plane + i] = kind === 'norm127' ? (v - 127.5) / 127.5 : v;
+    }
+  }
+  return tensor;
+}
+
+/** What an embedding model needs to be run: loaded lazily by the engine. */
+export interface EmbedderSession {
+  session: OrtSession;
+  dims: number;
+  preprocess: Preprocess;
+}
+export type EmbedderLoader = (model: string) => Promise<EmbedderSession>;
+
 export class OnnxFaceEngine implements FaceEngine {
+  private current: string | null = null;
+  private readonly embedders = new Map<string, Promise<EmbedderSession>>();
+  private chain: Promise<unknown> = Promise.resolve();
+  private pending = 0;
+  private closing = false;
+
+  // One bounded CPU lane. Each swap waits for every earlier inference to drain.
+  private enqueue<T>(work: () => Promise<T>, control = false): Promise<T> {
+    if (this.closing || this.pending >= (control ? 12 : 8)) return Promise.reject(new Error('face engine busy or closing'));
+    this.pending++;
+    const task = this.chain.then(work, work).finally(() => { this.pending--; });
+    this.chain = task;
+    return task;
+  }
+
+  get busy(): boolean { return this.pending > 0; }
+
   constructor(
     private readonly ort: OrtModule,
     private readonly detector: OrtSession,
-    private readonly embedder: OrtSession,
+    private readonly loadEmbedder: EmbedderLoader,
+    private readonly defaultModel = 'sface-2021dec',
   ) {}
 
-  async detect(frame: Frame, region: Box): Promise<DetectedFace[]> {
+  get model(): string {
+    return this.current ?? this.defaultModel;
+  }
+
+  private embedder(model: string): Promise<EmbedderSession> {
+    let p = this.embedders.get(model);
+    if (!p) {
+      // At most the current model and one other (used for re-computing stored crops) are held.
+      for (const other of [...this.embedders.keys()]) if (other !== this.current && other !== model) void this.drop(other);
+      p = this.loadEmbedder(model);
+      this.embedders.set(model, p);
+      p.catch(() => this.embedders.delete(model));
+    }
+    return p;
+  }
+
+  private async drop(model: string): Promise<void> {
+    const p = this.embedders.get(model);
+    this.embedders.delete(model);
+    await (await p?.catch(() => null))?.session.release?.();
+  }
+
+  setModel(model: string): Promise<void> {
+    return this.enqueue(async () => {
+      if (this.current === model) return;
+      await this.embedder(model); // throws, leaving the current model in place
+      this.current = model;
+      for (const other of [...this.embedders.keys()]) if (other !== model) await this.drop(other);
+    }, true);
+  }
+
+  detect(frame: Frame, region: Box): Promise<DetectedFace[]> {
+    return this.enqueue(() => this.detectNow(frame, region));
+  }
+
+  private async detectNow(frame: Frame, region: Box): Promise<DetectedFace[]> {
     const r = { x1: Math.max(0, region.x1), y1: Math.max(0, region.y1), x2: Math.min(frame.width, region.x2), y2: Math.min(frame.height, region.y2) };
     if (r.x2 - r.x1 < 16 || r.y2 - r.y1 < 16) return [];
     const { tensor, scale } = regionTensor(frame, r);
@@ -230,20 +312,25 @@ export class OnnxFaceEngine implements FaceEngine {
     return assessQuality(frame, face, alignFace(frame, face.landmarks), opts);
   }
 
-  async embed(frame: Frame, face: DetectedFace): Promise<Float32Array> {
-    const aligned = alignFace(frame, face.landmarks);
-    const plane = ALIGNED * ALIGNED;
-    const tensor = new Float32Array(3 * plane);
-    // RGB planar, 0..255, as OpenCV's FaceRecognizerSF feeds this model.
-    for (let i = 0; i < plane; i++) for (let c = 0; c < 3; c++) tensor[c * plane + i] = aligned[i * 3 + c]!;
-    const result = await this.embedder.run({ [this.embedder.inputNames[0]!]: new this.ort.Tensor('float32', tensor, [1, 3, ALIGNED, ALIGNED]) });
-    const v = Float32Array.from(result[this.embedder.outputNames[0]!]!.data);
-    const len = Math.hypot(...v) || 1;
+  embed(frame: Frame, face: DetectedFace, model?: string): Promise<Float32Array> {
+    return this.enqueue(() => this.embedNow(frame, face, model ?? this.model));
+  }
+
+  private async embedNow(frame: Frame, face: DetectedFace, model: string): Promise<Float32Array> {
+    const { session, dims, preprocess } = await this.embedder(model);
+    const tensor = embeddingTensor(alignFace(frame, face.landmarks), preprocess);
+    const result = await session.run({ [session.inputNames[0]!]: new this.ort.Tensor('float32', tensor, [1, 3, ALIGNED, ALIGNED]) });
+    const v = Float32Array.from(result[session.outputNames[0]!]!.data);
+    if (v.length !== dims) throw new Error(`face model ${model} returned ${v.length} numbers, expected ${dims}`);
+    const len = Math.hypot(...v);
+    if (!Number.isFinite(len) || !len) throw new Error('invalid face model output');
     return v.map((x) => x / len);
   }
 
   async close(): Promise<void> {
+    this.closing = true;
+    await this.chain.catch(() => undefined);
     await this.detector.release?.();
-    await this.embedder.release?.();
+    for (const model of [...this.embedders.keys()]) await this.drop(model);
   }
 }

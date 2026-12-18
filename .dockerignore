@@ -6,3 +6,7 @@
 .edge
 .env.edge
 models
+
+**/*.onnx
+**/*.onnx.*.part
+UNOview_AuraFace_Codex_Prompt.md

@@ -7,3 +7,6 @@ hw-reports/
 .superpowers/
 .edge/
 .env.edge
+
+*.onnx
+*.onnx.*.part

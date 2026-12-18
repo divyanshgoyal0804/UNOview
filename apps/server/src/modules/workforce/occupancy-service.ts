@@ -24,6 +24,8 @@ export interface CameraHealthDto {
   avgInferenceMs: number | null;
   errors: number;
   lastError: string | null;
+  /** Tracks in view on the last health report (inside cameras). */
+  peopleInView: number | null;
 }
 
 export interface SiteOccupancy extends Omit<OccupancyResult, 'peakAt' | 'people' | 'series'> {
@@ -35,6 +37,8 @@ export interface SiteOccupancy extends Omit<OccupancyResult, 'peakAt' | 'people'
   peakAt: string | null;
   people: { key: string; type: PersonType; name: string; locationId: string | null; since: string }[];
   series: { at: string; total: number }[];
+  /** People in view of the site's online inside cameras; null when it has none. An estimate: two cameras can see the same person. */
+  inView: { people: number; cameras: number; estimate: true } | null;
 }
 
 export class OccupancyService {
@@ -45,7 +49,7 @@ export class OccupancyService {
 
   async cameraHealth(orgId: string, siteIds?: string[]): Promise<CameraHealthDto[]> {
     const { rows } = await this.db.query(
-      `SELECT cam.id, cam.name, d.site_id, c.mode, c.boundary, h.reported_at, h.last_frame_at, h.avg_ms, h.errors, h.last_error
+      `SELECT cam.id, cam.name, d.site_id, c.mode, c.boundary, h.reported_at, h.last_frame_at, h.avg_ms, h.errors, h.last_error, h.people_in_view
        FROM wf_camera_configs c JOIN cameras cam ON cam.id = c.camera_id JOIN devices d ON d.id = cam.device_id
        LEFT JOIN wf_camera_health h ON h.camera_id = cam.id
        WHERE c.org_id = $1 AND c.enabled AND cam.enabled AND ($2::uuid[] IS NULL OR d.site_id = ANY($2::uuid[])) ORDER BY cam.name`,
@@ -63,6 +67,7 @@ export class OccupancyService {
       avgInferenceMs: r.avg_ms ?? null,
       errors: r.errors ?? 0,
       lastError: r.last_error ?? null,
+      peopleInView: r.people_in_view ?? null,
     }));
   }
 
@@ -154,15 +159,20 @@ export class OccupancyService {
         sampleAt,
       });
 
-      const cams = health.filter((h) => h.siteId === site.id && h.boundary === 'premises' && h.mode !== 'monitoring');
+      const cams = health.filter((h) => h.siteId === site.id && h.boundary === 'premises' && h.mode !== 'monitoring' && h.mode !== 'inner');
       const online = cams.filter((c) => c.online).length;
       const freshness: Freshness = !cams.length ? 'manual' : online === cams.length ? 'live' : online ? 'degraded' : 'stale';
       const updated = [lastEvents.rows.find((x) => x.site_id === site.id)?.at, ...cams.map((c) => (c.lastFrameAt ? new Date(c.lastFrameAt) : null))]
         .filter((d): d is Date => Boolean(d))
         .sort((a, b) => b.getTime() - a.getTime())[0];
 
+      const inner = health.filter((h) => h.siteId === site.id && h.boundary === 'premises' && h.mode === 'inner');
+      const innerOnline = inner.filter((c) => c.online);
+      const inView = inner.length ? { people: innerOnline.reduce((n, c) => n + (c.peopleInView ?? 0), 0), cameras: innerOnline.length, estimate: true as const } : null;
+
       return {
         ...result,
+        inView,
         siteId: site.id,
         siteName: site.name,
         branchId: site.branch_id,
@@ -193,6 +203,7 @@ export class OccupancyService {
       entries: sum('entries'),
       exits: sum('exits'),
       peak,
+      inView: sites.some((s) => s.inView) ? { people: sites.reduce((n, s) => n + (s.inView?.people ?? 0), 0), estimate: true as const } : null,
       freshness,
       lastUpdated: sites.map((s) => s.lastUpdated).filter((x): x is string => Boolean(x)).sort().pop() ?? null,
     };

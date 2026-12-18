@@ -1,3 +1,4 @@
+import { ModelProgress } from '../src/pages/workforce/Settings';
 // Rendering tests with react-dom/server: no browser needed. Interactions are not covered here.
 import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -107,5 +108,18 @@ describe('states, filters and helpers', () => {
   it('rolls zone counts up to floors and buildings', () => {
     const loc = (id: string, parentId: string | null): Location => ({ id, parentId, siteId: 's', kind: 'zone', name: id, capacity: null, restricted: false });
     expect(countWithin([loc('b', null), loc('f', 'b'), loc('z', 'f')], { z: 3, f: 1 }, 'b')).toBe(4);
+  });
+});
+
+describe('privacy model switch', () => {
+  it('distinguishes saved and loaded models, offline sites, retries and skipped pictures', () => {
+    const render = (status: 'waiting' | 'done') => text(<ModelProgress data={{
+      model: 'auraface-v1', edges: [{ name: 'Office', online: true, loadedModel: 'sface-2021dec', reason: null },
+        { name: 'Remote', online: false, loadedModel: null, reason: null }],
+      reembed: { status, done: 2, total: 2, skipped: 1, error: status === 'waiting' ? 'Check connectivity' : null },
+    }} />);
+    const waiting = render('waiting');
+    for (const label of ['auraface-v1', 'Loaded sface-2021dec', 'Offline', 'Waiting to retry', 'Check connectivity']) expect(waiting).toContain(label);
+    expect(render('done')).toContain('Finished · 2 of 2 pictures processed · 1 skipped');
   });
 });

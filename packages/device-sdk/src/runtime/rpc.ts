@@ -45,7 +45,7 @@ export type AnalyticsRpcMethod = (typeof ANALYTICS_RPC_METHODS)[number];
 export type AnalyticsRpcHandler = (config: unknown) => Promise<unknown>;
 
 /** Central -> edge only; handled by the edge agent's workforce module. */
-export const WORKFORCE_RPC_METHODS = ['setWorkforceConfig', 'faceExtract'] as const;
+export const WORKFORCE_RPC_METHODS = ['setWorkforceConfig', 'faceExtract', 'faceEmbedCrops'] as const;
 export type WorkforceRpcMethod = (typeof WORKFORCE_RPC_METHODS)[number];
 
 export type RpcMethod = DeviceRpcMethod | MediaRpcMethod | AnalyticsRpcMethod | WorkforceRpcMethod;
@@ -100,7 +100,9 @@ export async function dispatchRpc(gateway: DeviceGateway, method: string, params
   if ((WORKFORCE_RPC_METHODS as readonly string[]).includes(method)) {
     if (!workforce) throw new DeviceError('NOT_SUPPORTED', 'this edge agent has no workforce module');
     if (!Array.isArray(params)) throw new DeviceError('BAD_RESPONSE', 'RPC params must be an array');
-    return method === 'setWorkforceConfig' ? workforce.setConfig(params[0]) : workforce.extractFace(params[0]);
+    if (method === 'setWorkforceConfig') return workforce.setConfig(params[0]);
+    if (method === 'faceEmbedCrops') return workforce.embedCrops(params[0], params[1]);
+    return workforce.extractFace(params[0]);
   }
   if (method === 'setAnalyticsConfig') {
     if (!analytics) throw new DeviceError('NOT_SUPPORTED', 'this edge agent has no analytics module');

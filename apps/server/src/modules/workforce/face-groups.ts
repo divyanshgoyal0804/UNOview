@@ -18,7 +18,7 @@ export const DUPLICATE_SIMILARITY = 0.92;
 export const MERGE_EXTRA = 0.05;
 
 /** Fingerprint length per embedding model; fingerprints of other models are not accepted. */
-export const MODEL_DIMENSIONS: Record<string, number> = { 'sface-2021dec': 128 };
+export const MODEL_DIMENSIONS: Record<string, number> = { 'sface-2021dec': 128, 'auraface-v1': 512 };
 
 /** A fingerprint from an edge we can store and send on: right size for its model, finite, unit length. */
 export function validFingerprint(v: Float32Array, model: string): boolean {
@@ -39,7 +39,7 @@ export function autoConfirmScore(acceptThreshold: number): number {
 /** Base64 little-endian Float32. */
 export function decode(b64: string): Float32Array {
   const buf = Buffer.from(b64, 'base64');
-  if (buf.length < 16 || buf.length % 4) throw new Error('invalid fingerprint');
+  if (buf.length < 16 || buf.length % 4 || buf.toString('base64') !== b64) throw new Error('invalid fingerprint');
   const out = new Float32Array(buf.length / 4);
   for (let i = 0; i < out.length; i++) out[i] = buf.readFloatLE(i * 4);
   return out;
@@ -115,8 +115,13 @@ export function mergePairs(clusters: readonly { id: string; centroid: Float32Arr
   return out;
 }
 
-/** Approximate JSON size of one `{employeeId, vector}` entry. */
-const entryBytes = (employeeId: string, vector: string) => employeeId.length + vector.length + 30;
+export function fingerprint(value: unknown, model: string): Float32Array | null {
+  if (typeof value !== 'string' || value.length > 4096) return null;
+  try {
+    const v = decode(value);
+    return validFingerprint(v, model) ? v : null;
+  } catch { return null; }
+}
 
 /**
  * Samples (each employee's list already in priority order) taken round-robin, so that when the budget runs out
@@ -131,7 +136,7 @@ export function fitSamples(perEmployee: readonly [string, readonly string[]][], 
       const v = vectors[round];
       if (v === undefined) continue;
       any = true;
-      const b = entryBytes(employeeId, v);
+      const b = Buffer.byteLength(JSON.stringify({ employeeId, vector: v })) + (out.length ? 1 : 0);
       if (bytes + b > maxBytes || out.length >= maxCount) return out;
       bytes += b;
       out.push({ employeeId, vector: v });

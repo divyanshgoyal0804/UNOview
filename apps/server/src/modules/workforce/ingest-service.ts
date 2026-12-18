@@ -23,6 +23,7 @@ export const workforceEventSchema = z.object({
   at: z.iso.datetime(),
   direction: z.enum(['in', 'out', 'seen']),
   trackId: z.number().int().min(0).max(2_000_000_000),
+  model: z.string().max(64).optional(),
   identity: z.enum(['matched', 'uncertain', 'unknown', 'no_face', 'not_evaluated']),
   employeeId: z.guid().optional(),
   score: z.number().min(-1).max(1).optional(),
@@ -40,6 +41,7 @@ export const workforceHealthSchema = z.object({
         avgInferenceMs: z.number().min(0),
         errors: z.number().int().min(0),
         lastError: z.string().max(300).optional(),
+        peopleInView: z.number().int().min(0).max(10000).optional(),
       }),
     )
     .max(256),
@@ -104,7 +106,7 @@ export class IngestService {
        FROM wf_camera_configs c JOIN cameras cam ON cam.id = c.camera_id JOIN devices d ON d.id = cam.device_id
        JOIN sites s ON s.id = d.site_id JOIN wf_branches b ON b.id = s.wf_branch_id AND b.org_id = c.org_id
        LEFT JOIN wf_locations l ON l.id = c.location_id
-       WHERE d.site_id = $1`,
+       WHERE d.site_id = $1 AND c.enabled AND cam.enabled`,
       [siteId],
     );
     return new Map(rows.map((r) => [r.camera_id, r]));
@@ -144,20 +146,25 @@ export class IngestService {
 
         // Identity is only honoured while recognition is on and this person's consent is active.
         let employeeId: string | null = null;
-        let identity = ev.identity;
+        const model = ev.model ?? 'sface-2021dec';
+        const compatible = model === org.settings.faceModel;
+        let identity = compatible ? ev.identity : 'not_evaluated';
+        if (model === 'auraface-v1' && identity === 'matched') identity = 'uncertain';
         if (ev.employeeId && (identity === 'matched' || identity === 'uncertain')) {
           const ok =
             this.deps.biometrics.allowed(branch.settings) &&
             (await db.query(
               `SELECT 1 FROM wf_employees e JOIN wf_consents c ON c.employee_id = e.id AND c.withdrawn_at IS NULL
-               WHERE e.id = $1 AND e.org_id = $2 AND e.status = 'active' AND e.attendance_method = 'face'`,
-              [ev.employeeId, camera.org_id],
+               WHERE e.id = $1 AND e.org_id = $2 AND e.status = 'active' AND e.attendance_method = 'face'
+                 AND e.branch_id = $3 AND (e.site_id IS NULL OR e.site_id = $4)
+                 AND EXISTS (SELECT 1 FROM wf_organisations o WHERE o.id = e.org_id AND COALESCE(o.settings->>'faceModel','sface-2021dec') = $5)`,
+              [ev.employeeId, camera.org_id, camera.branch_id, siteId, model],
             )).rows.length > 0;
           if (ok) employeeId = ev.employeeId;
           else identity = 'unknown';
         } else if (identity === 'matched' || identity === 'uncertain') identity = 'unknown';
 
-        const direction = camera.mode === 'monitoring' ? 'seen' : ev.direction;
+        const direction = camera.mode === 'monitoring' || camera.mode === 'inner' ? 'seen' : ev.direction;
         const window = branch.settings.duplicateWindowSec;
         const duplicate =
           direction !== 'seen' && employeeId && window > 0
@@ -170,11 +177,11 @@ export class IngestService {
 
         const inserted = await db.query(
           `INSERT INTO wf_events (id, org_id, branch_id, site_id, camera_id, boundary, location_id, from_location_id, direction, occurred_at, source, person_type,
-             employee_id, identity, score, person_score, track_id, review, suppressed, appearance)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'camera',$11,$12,$13,$14,$15,$16,$17,$18,$19) ON CONFLICT (id) DO NOTHING`,
+             employee_id, identity, score, person_score, track_id, review, suppressed, appearance, face_model)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'camera',$11,$12,$13,$14,$15,$16,$17,$18,$19,$20) ON CONFLICT (id) DO NOTHING`,
           [ev.eventId, camera.org_id, camera.branch_id, siteId, ev.cameraId, camera.boundary, camera.location_id, camera.from_location_id, direction, at,
             employeeId && identity === 'matched' ? 'employee' : 'unknown', employeeId, identity, ev.score ?? null, ev.personScore, ev.trackId,
-            identity === 'uncertain' && employeeId ? 'pending' : 'none', duplicate, validAppearance(ev.appearance)],
+            identity === 'uncertain' && employeeId ? 'pending' : 'none', duplicate, compatible && this.deps.biometrics.allowed(branch.settings) ? validAppearance(ev.appearance) : null, ev.model ?? (ev.employeeId ? model : null)],
         );
         if (employeeId) {
           const date = await this.deps.attendance.workDate(employeeId, at, branch.timezone);
@@ -282,10 +289,10 @@ export class IngestService {
       const camera = cameras.get(c.cameraId);
       if (!camera) continue;
       await this.deps.db.query(
-        `INSERT INTO wf_camera_health (camera_id, reported_at, last_frame_at, frames_analysed, avg_ms, errors, last_error) VALUES ($1,$2,$3,$4,$5,$6,$7)
+        `INSERT INTO wf_camera_health (camera_id, reported_at, last_frame_at, frames_analysed, avg_ms, errors, last_error, people_in_view) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
          ON CONFLICT (camera_id) DO UPDATE SET reported_at = EXCLUDED.reported_at, last_frame_at = EXCLUDED.last_frame_at, frames_analysed = EXCLUDED.frames_analysed,
-           avg_ms = EXCLUDED.avg_ms, errors = EXCLUDED.errors, last_error = EXCLUDED.last_error`,
-        [c.cameraId, now, c.lastFrameAt, c.framesAnalysed, Math.round(c.avgInferenceMs), c.errors, c.lastError ?? null],
+           avg_ms = EXCLUDED.avg_ms, errors = EXCLUDED.errors, last_error = EXCLUDED.last_error, people_in_view = EXCLUDED.people_in_view`,
+        [c.cameraId, now, c.lastFrameAt, c.framesAnalysed, Math.round(c.avgInferenceMs), c.errors, c.lastError ?? null, c.peopleInView ?? null],
       );
       if (c.errors > 0 && c.framesAnalysed === 0) {
         await this.deps.notify.notify({ orgId: camera.org_id, branchId: camera.branch_id, type: 'aiFailure', severity: 'critical', title: 'AI inference failing', body: `${camera.name}: ${c.lastError ?? 'inference errors'}`, dedupeKey: `ai:${c.cameraId}:${Math.floor(now.getTime() / 3600_000)}` });

@@ -1,5 +1,9 @@
 import { z } from 'zod';
 
+/** Face embedding models the edge can run. Fingerprints of different models cannot be compared. */
+export const FACE_MODELS = ['sface-2021dec', 'auraface-v1'] as const;
+export type FaceModel = (typeof FACE_MODELS)[number];
+
 const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'HH:MM (00:00-23:59)');
 const days = z.number().int().min(1).max(3650);
 
@@ -22,6 +26,11 @@ export type AlertType = (typeof ALERT_TYPES)[number];
 export const settingsPatchSchema = z
   .object({
     faceRecognition: z.boolean(),
+    /** Organisation-wide: changing it recomputes the stored camera fingerprints in the background. */
+    faceModel: z.enum(FACE_MODELS),
+    auraReviewThreshold: z.number().min(0.2).max(0.9),
+    auraMargin: z.number().min(0).max(0.3),
+    auraMinVotes: z.number().int().min(1).max(10),
     captureUnknownFaces: z.boolean(),
     unknownFaceShots: z.number().int().min(5).max(10),
     appearanceLinking: z.boolean(),
@@ -53,6 +62,11 @@ export type SettingsPatch = z.infer<typeof settingsPatchSchema>;
 export const DEFAULT_SETTINGS = {
   /** Explicit opt-in: attendance, visitors and counting work without it. */
   faceRecognition: false,
+  // Provisional review settings only. No AuraFace score authorises automatic decisions.
+  auraReviewThreshold: 0.4,
+  auraMargin: 0.08,
+  auraMinVotes: 2,
+  faceModel: 'sface-2021dec' as FaceModel,
   /** Opt-in, needs faceRecognition: keep face crops of people who are not identified, for review. */
   captureUnknownFaces: false,
   unknownFaceShots: 6,
@@ -104,5 +118,6 @@ export function resolveSettings(...layers: (SettingsPatch | null | undefined)[])
     if (alerts) Object.assign(out.alerts, alerts);
     if (retention) Object.assign(out.retention, retention);
   }
+  out.faceModel = layers[0]?.faceModel ?? DEFAULT_SETTINGS.faceModel;
   return out;
 }

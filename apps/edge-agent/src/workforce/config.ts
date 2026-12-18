@@ -13,14 +13,14 @@ const camera = z
       target: z.looseObject({ deviceServiceUrl: z.string().min(1).max(2048), credentials: z.object({ username: z.string(), password: z.string() }) }),
     }),
     profileToken: z.string().min(1).max(256),
-    mode: z.enum(['entry', 'exit', 'bidirectional', 'monitoring']),
+    mode: z.enum(['entry', 'exit', 'bidirectional', 'monitoring', 'inner']),
     line: z.object({ a: point, b: point, inDirection: z.enum(['a_to_b', 'b_to_a']) }).nullable(),
     fps: z.number().min(1).max(5),
     frameWidth: z.number().int().min(320).max(1920),
     cooldownSec: z.number().min(0).max(3600),
     minPersonScore: z.number().min(0).max(1),
   })
-  .refine((c) => c.mode === 'monitoring' || c.line !== null, { path: ['line'] });
+  .refine((c) => c.mode === 'monitoring' || c.mode === 'inner' || c.line !== null, { path: ['line'] });
 
 const schema = z.object({
   cameras: z.array(camera).max(64),

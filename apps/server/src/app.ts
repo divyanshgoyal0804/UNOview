@@ -196,6 +196,7 @@ export async function buildApp(config: AppConfig, opts: BuildOptions = {}): Prom
       void events.syncSite(siteId);
       void analytics.push(siteId);
       void workforce.config.push(siteId);
+      void workforce.faceReembed.resumeSite(siteId).catch((err) => app.log.warn({ err: (err as Error).message }, 'face re-computation not resumed'));
     },
     onLogs: (siteId, lines) => void edgeLogs.ingest(siteId, lines).catch((err) => app.log.warn({ err: (err as Error).message }, 'edge logs not stored')),
     onWorkforceFaces: (siteId, shots) => void workforce.faceLearning.ingest(siteId, shots).catch((err) => app.log.warn({ err: (err as Error).message }, 'face snapshots not stored')),

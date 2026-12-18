@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { checkFfmpeg, ffmpegArgs, ffmpegPath, FfmpegFrameSource, parseOutputSize, scrub } from '../src/analytics/ffmpeg.js';
+import { checkFfmpeg, chooseDecoder, ffmpegArgs, ffmpegPath, FfmpegFrameSource, parseOutputSize, resetHwaccelForTests, scrub } from '../src/analytics/ffmpeg.js';
 import { AnalyticsManager } from '../src/analytics/manager.js';
 import { YoloxDetector } from '../src/analytics/yolox.js';
 import type { Frame } from '../src/analytics/types.js';
@@ -32,6 +32,26 @@ describe('ffmpeg helpers (no FFmpeg needed)', () => {
     expect(parseOutputSize(err)).toEqual({ width: 640, height: 360 });
     expect(parseOutputSize('Stream #0:0: Video: h264, 1920x1080')).toBeNull();
     expect(scrub('Connection to rtsp://admin:Pa55@10.0.0.5/x failed')).toBe('Connection to rtsp://***@10.0.0.5/x failed');
+  });
+  it('vaapi args: hwaccel flags sit before -i, absent otherwise', () => {
+    const a = ffmpegArgs('rtsp://127.0.0.1:8555/x', 2, undefined, 'vaapi');
+    const j = a.join(' ');
+    expect(j).toContain('-hwaccel vaapi -hwaccel_device /dev/dri/renderD128 -i rtsp://127.0.0.1:8555/x');
+    expect(a.indexOf('-hwaccel')).toBeLessThan(a.indexOf('-i'));
+    expect(j).not.toContain('hwaccel_output_format');
+    expect(j).toContain('-vf fps=2,scale=640:-2');
+    for (const h of [null, undefined] as const) expect(ffmpegArgs('x.mkv', 2, undefined, h)).not.toContain('-hwaccel');
+    expect(ffmpegArgs('x.mkv', 2)).toEqual(ffmpegArgs('x.mkv', 2, undefined, null));
+  });
+  it('decoder choice matrix', () => {
+    const ok = () => true;
+    const no = () => false;
+    expect(chooseDecoder({ platform: 'linux', env: {}, deviceUsable: ok })).toBe('vaapi');
+    expect(chooseDecoder({ platform: 'linux', env: { EDGE_HWACCEL: 'auto' }, deviceUsable: ok })).toBe('vaapi');
+    expect(chooseDecoder({ platform: 'linux', env: {}, deviceUsable: no })).toBeNull();
+    expect(chooseDecoder({ platform: 'darwin', env: {}, deviceUsable: ok })).toBeNull();
+    expect(chooseDecoder({ platform: 'linux', env: { EDGE_HWACCEL: 'off' }, deviceUsable: ok })).toBeNull();
+    expect(chooseDecoder({ platform: 'darwin', env: { EDGE_HWACCEL: 'vaapi' }, deviceUsable: no })).toBe('vaapi');
   });
   it('reports a missing FFmpeg clearly', () => {
     expect(checkFfmpeg('/definitely/not/ffmpeg')).toMatch(/not found or not runnable/);
@@ -69,6 +89,30 @@ describe.skipIf(!haveFfmpeg)('real FFmpeg pipeline (synthetic moving-box clip)',
     };
     expect(brightX(frames[2]!)).toBeGreaterThan(0);
     expect(brightX(frames.at(-2)!)).toBeGreaterThan(brightX(frames[2]!) + 150);
+  });
+
+  it('forced vaapi that cannot work falls back to CPU once, still delivers frames, warns once', async () => {
+    resetHwaccelForTests();
+    const logs: { level: string; msg: string; data?: Record<string, unknown> }[] = [];
+    const log = (level: string, msg: string, data?: Record<string, unknown>) => void logs.push({ level, msg, ...(data && { data }) });
+    const run = async () => {
+      const frames: Frame[] = [];
+      let exit = '';
+      new FfmpegFrameSource({ ffmpeg, fps: 2, hwaccel: 'vaapi', log, resolveInput: async () => ({ input: clip }) }).start({ onFrame: (f) => frames.push(f), onExit: (r) => (exit = r) });
+      await until(() => exit !== '', 20_000);
+      return { frames, exit };
+    };
+    const a = await run();
+    expect(a.exit).toMatch(/FFmpeg exited \(code 0\)/);
+    expect(a.frames.length).toBeGreaterThanOrEqual(13);
+    expect(a.frames[0]).toMatchObject({ width: 640, height: 360 });
+    const b = await run(); // later sources go straight to CPU
+    expect(b.frames.length).toBeGreaterThanOrEqual(13);
+    const warns = logs.filter((l) => l.msg === 'hardware video decoding unavailable, using CPU');
+    expect(warns).toHaveLength(1);
+    expect(warns[0]!.level).toBe('warn');
+    expect(typeof warns[0]!.data?.reason).toBe('string');
+    resetHwaccelForTests();
   });
 
   it('an unreadable input ends the source with a reason (the manager restarts it)', async () => {

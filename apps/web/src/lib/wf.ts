@@ -23,8 +23,21 @@ export interface WfMe {
   orgs: WfOrg[];
 }
 
+export type FaceModel = 'sface-2021dec' | 'auraface-v1';
+
+/** Progress of recomputing stored camera fingerprints after the organisation switched face model. */
+export interface FaceModelStatus {
+  model: FaceModel;
+  edges: { name: string; online: boolean; loadedModel: string | null; reason: string | null }[];
+  reembed: { skipped: number; status: 'pending' | 'running' | 'waiting' | 'done'; done: number; total: number; error: string | null } | null;
+}
+
 export interface WfSettings {
   faceRecognition: boolean;
+  faceModel: FaceModel;
+  auraReviewThreshold: number;
+  auraMargin: number;
+  auraMinVotes: number;
   captureUnknownFaces: boolean;
   unknownFaceShots: number;
   appearanceLinking: boolean;
@@ -65,7 +78,7 @@ export interface Shift {
 }
 export interface CameraConfig {
   enabled: boolean;
-  mode: 'entry' | 'exit' | 'bidirectional' | 'monitoring';
+  mode: 'entry' | 'exit' | 'bidirectional' | 'monitoring' | 'inner';
   line: { a: [number, number]; b: [number, number]; inDirection: 'a_to_b' | 'b_to_a' } | null;
   boundary: 'premises' | 'internal';
   locationId: string | null;
@@ -134,6 +147,10 @@ export interface Biometric {
   enrolledAt: string | null;
   samples: number;
   cameraSamples: number;
+  /** Model of the photo template, and the organisation's current one: a template of another model is not used. */
+  templateModel: FaceModel | null;
+  currentModel: FaceModel;
+  needsReenrolment: boolean;
 }
 
 export interface AttendanceRow {
@@ -235,6 +252,8 @@ export interface OccupancyTotals {
   peak: number;
   freshness: Freshness;
   lastUpdated: string | null;
+  /** People in view of inside cameras. An estimate: two cameras can see the same person. */
+  inView?: { people: number; cameras?: number; estimate: true } | null;
 }
 export interface SiteOccupancy extends OccupancyTotals {
   siteId: string;
@@ -254,6 +273,7 @@ export interface CameraHealth {
   avgInferenceMs: number | null;
   errors: number;
   lastError: string | null;
+  peopleInView?: number | null;
 }
 export interface Occupancy {
   asOf: string;

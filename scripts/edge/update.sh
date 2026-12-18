@@ -45,6 +45,10 @@ if [ "${EDGE_UPDATE_REQUIRE_SIGNED:-}" = 1 ] && ! git verify-commit "$target" >/
   exit 1
 fi
 
+if ! git diff --quiet || ! git diff --cached --quiet; then
+  log "local edits present, refusing unattended update"
+  exit 1
+fi
 log "updating ${current:0:10} -> ${target:0:10}"
 git merge --ff-only --quiet "$target"
 

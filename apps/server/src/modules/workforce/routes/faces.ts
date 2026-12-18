@@ -4,10 +4,18 @@ import { z } from 'zod';
 import type { AppContext } from '../../../context.js';
 import { parse } from '../../../http.js';
 import { branchScope } from '../access.js';
+import { loadOrg } from '../org.js';
 import { auth, base, guard, idParam, log } from './common.js';
 
 export async function workforceFaceRoutes(app: FastifyInstance, ctx: AppContext): Promise<void> {
   const faces = ctx.workforce.faceLearning;
+
+  /** The organisation's face model and the progress of recomputing stored fingerprints after a switch. */
+  app.get(`${base}/faces/model-status`, auth, async (req) => {
+    const access = await guard(ctx, req, 'config.manage');
+    const org = await loadOrg(ctx.db, access.orgId);
+    return { model: org.settings.faceModel, edges: await ctx.workforce.faceReembed.edges(access.orgId), reembed: await ctx.workforce.faceReembed.status(access.orgId) };
+  });
 
   app.get(`${base}/faces/groups`, auth, async (req) => {
     const access = await guard(ctx, req, 'events.review');

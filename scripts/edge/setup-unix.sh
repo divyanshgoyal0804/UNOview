@@ -54,7 +54,19 @@ if [ ! -x "$BIN" ] || ! "$BIN" --version 2>/dev/null | grep -q "$MEDIAMTX_VERSIO
   echo "Downloading MediaMTX v${MEDIAMTX_VERSION} (${os}/${arch})..."
   curl -fsSL "$base/$archive" -o "$tmp/$archive"
   if curl -fsSL "$base/checksums.sha256" -o "$tmp/checksums.sha256" 2>/dev/null; then
-    (cd "$tmp" && grep " $archive\$" checksums.sha256 | { shasum -a 256 -c - 2>/dev/null || sha256sum -c -; })
+    (
+      cd "$tmp"
+      expected="$(awk -v f="$archive" '{n=$2; sub(/^\*/, "", n); if (n==f) print $1}' checksums.sha256)"
+      if ! [[ "$expected" =~ ^[a-fA-F0-9]{64}$ ]]; then
+        echo "Missing or invalid checksum for $archive" >&2
+        exit 1
+      fi
+      if command -v sha256sum >/dev/null; then
+        printf '%s  %s\n' "$expected" "$archive" | sha256sum -c -
+      else
+        printf '%s  %s\n' "$expected" "$archive" | shasum -a 256 -c -
+      fi
+    )
   else
     echo "warning: checksums.sha256 not available; skipping verification" >&2
   fi
@@ -76,21 +88,8 @@ if [ ! -f "$MODEL" ] || [ "$(sha256_of "$MODEL")" != "$YOLOX_SHA256" ]; then
   fi
   rm -f "$mtmp"
 fi
-# --- Workforce face recognition models from the OpenCV Zoo (YuNet: MIT, SFace: Apache-2.0), pinned commit and SHA-256.
-# Optional: without them people are still counted but never identified. Set WORKFORCE_FACE_RECOGNITION=false to skip.
-ZOO="https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models"
-fetch_model() { # url sha256 destination
-  [ -f "$3" ] && [ "$(sha256_of "$3")" = "$2" ] && return 0
-  local t; t="$(mktemp)"
-  if curl -fsSL "$1" -o "$t" && [ "$(sha256_of "$t")" = "$2" ]; then install -m 644 "$t" "$3"
-  else echo "warning: could not download/verify $(basename "$3"); face recognition will stay off" >&2; fi
-  rm -f "$t"
-}
-if [ "${WORKFORCE_FACE_RECOGNITION:-true}" != "false" ]; then
-  echo "Checking the face models (~37 MB on first run)..."
-  fetch_model "$ZOO/face_detection_yunet/face_detection_yunet_2023mar.onnx" 8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4 "$ROOT/models/face_detection_yunet_2023mar.onnx"
-  fetch_model "$ZOO/face_recognition_sface/face_recognition_sface_2021dec.onnx" 0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79 "$ROOT/models/face_recognition_sface_2021dec.onnx"
-fi
+# Optional for counting. Also run by update.sh on each new revision.
+node "$ROOT/scripts/edge/provision-face-models.mjs" || echo 'warning: some face models unavailable' >&2
 if [ -n "${FFMPEG_PATH:-}" ] || command -v ffmpeg >/dev/null; then
   echo "FFmpeg: ${FFMPEG_PATH:-$(command -v ffmpeg)}"
 elif [ "$os" = darwin ] && command -v brew >/dev/null; then
@@ -118,6 +117,12 @@ EDGE_MEDIAMTX_PASS=$pass
 # MTX_WEBRTCADDITIONALHOSTS=
 # DEVICE_ALLOWED_CIDRS=192.168.0.0/16,10.0.0.0/8
 EOF
+  for key in WORKFORCE_FACE_MODEL_DIR WORKFORCE_FACE_RECOGNITION WORKFORCE_FACE_THREADS ANALYTICS_THREADS EDGE_FACE_MODELS EDGE_HWACCEL; do
+    if [ -n "${!key:-}" ]; then
+      case "${!key}" in *"'"*|*$'\n'*) echo "invalid $key" >&2; exit 1;; esac
+      printf "%s='%s'\n" "$key" "${!key}" >> "$ENV_FILE"
+    fi
+  done
   echo "Wrote $ENV_FILE (mode 600)"
 else
   echo "Using existing $ENV_FILE"

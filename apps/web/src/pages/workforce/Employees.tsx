@@ -284,7 +284,7 @@ export function EmployeeDetailPage() {
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <h2 className="text-2xl font-semibold tracking-tight">{e.fullName}</h2>
                 <Tag tone={e.status === 'active' ? 'live' : e.status === 'archived' ? 'off' : 'idle'} className="capitalize">{e.status}</Tag>
-                <Tag tone={biometric?.enrolled || biometric?.cameraSamples ? 'accent' : 'idle'}>{biometric?.enrolled || biometric?.cameraSamples ? 'Face recognition' : 'Manual attendance'}</Tag>
+                <Tag tone={(biometric?.enrolled && !biometric.needsReenrolment) || biometric?.cameraSamples ? 'accent' : 'idle'}>{(biometric?.enrolled && !biometric.needsReenrolment) || biometric?.cameraSamples ? 'Face recognition' : 'Manual attendance'}</Tag>
               </div>
               <p className="mt-1 text-muted">{[e.designation, e.departmentName, e.branchName].filter(Boolean).join(' · ') || 'No role or department'}</p>
               <dl className="mt-3 grid gap-x-8 gap-y-2 text-sm sm:grid-cols-2 xl:grid-cols-4">
@@ -416,14 +416,20 @@ function BiometricPanel({ employee, biometric: b, faceEnabled, onChange }: { emp
       ) : (
         <div className="space-y-4">
           <p className="flex flex-wrap items-center gap-2 text-sm">
-            <Dot tone={b.enrolled || b.cameraSamples ? 'live' : 'idle'} />
+            <Dot tone={(b.enrolled && !b.needsReenrolment) || b.cameraSamples ? 'live' : 'idle'} />
             Consent: {b.consent === 'granted' ? `given (notice ${b.consentVersion})` : b.consent === 'withdrawn' ? 'withdrawn' : 'not given'}
             <span className="text-muted">
               ·{' '}
-              {[b.enrolled && `Enrolled from ${b.samples} photo(s)`, b.cameraSamples > 0 && `recognised from ${b.cameraSamples} camera picture(s)`].filter(Boolean).join(', ') ||
+              {[b.enrolled && `${b.samples} photo(s) for ${b.templateModel}`, b.cameraSamples > 0 && `${b.cameraSamples} compatible camera picture(s)`].filter(Boolean).join(', ') ||
                 'Not enrolled; attendance is manual'}
             </span>
           </p>
+          {b.currentModel === 'auraface-v1' && <Notice>AuraFace suggestions require human review.</Notice>}
+          {b.needsReenrolment && (
+            <Notice>
+              <strong>Enrol again for the current face model.</strong> This photo template was made for another face model, so it is no longer used to recognise this employee. Add new photos below.
+            </Notice>
+          )}
           {b.consent !== 'granted' ? (
             <div className="space-y-2">
               <blockquote className="rounded-lg border border-line bg-black/30 p-3 text-sm text-muted">{b.consentText}</blockquote>
@@ -441,7 +447,7 @@ function BiometricPanel({ employee, biometric: b, faceEnabled, onChange }: { emp
               </Field>
               <div className="flex flex-wrap gap-3">
                 <Button variant="primary" disabled={!files.length} busy={action.busy} onClick={() => run(async () => api.post(`/employees/${employee.id}/enrollment`, { images: await Promise.all(files.map((f) => toJpegBase64(f))) }), 'Enrolled.')}>
-                  {b.enrolled ? 'Replace template' : 'Enroll'}
+                  {b.needsReenrolment ? 'Enrol again' : b.enrolled ? 'Replace template' : 'Enroll'}
                 </Button>
                 {b.enrolled && <Button busy={action.busy} onClick={() => run(() => api.del(`/employees/${employee.id}/enrollment`), 'Template deleted.')}>Delete template</Button>}
                 <Button variant="danger" busy={action.busy} onClick={() => window.confirm('Record that consent is withdrawn? The template is deleted immediately.') && run(() => api.del(`/employees/${employee.id}/consent`), 'Consent withdrawn.')}>

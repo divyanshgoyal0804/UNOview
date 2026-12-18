@@ -1,3 +1,4 @@
+import { transaction } from '../../../db/db.js';
 /** Organisation structure, members, shifts, settings and attendance cameras. */
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -33,7 +34,7 @@ const point = z.tuple([z.number().min(0).max(1), z.number().min(0).max(1)]);
 const cameraConfigSchema = z
   .object({
     enabled: z.boolean().default(true),
-    mode: z.enum(['entry', 'exit', 'bidirectional', 'monitoring']),
+    mode: z.enum(['entry', 'exit', 'bidirectional', 'monitoring', 'inner']),
     line: z.object({ a: point, b: point, inDirection: z.enum(['a_to_b', 'b_to_a']) }).nullable().default(null),
     boundary: z.enum(['premises', 'internal']).default('premises'),
     locationId: z.guid().nullable().default(null),
@@ -43,7 +44,7 @@ const cameraConfigSchema = z
     cooldownSec: z.number().int().min(0).max(3600).default(30),
     minPersonScore: z.number().min(0.2).max(0.95).default(0.5),
   })
-  .refine((c) => c.mode === 'monitoring' || c.line !== null, { message: 'draw the entry/exit line: seeing someone is not enough to record entry or exit', path: ['line'] });
+  .refine((c) => c.mode === 'monitoring' || c.mode === 'inner' || c.line !== null, { message: 'draw the entry/exit line: seeing someone is not enough to record entry or exit', path: ['line'] });
 
 const dup = (err: unknown, what: string): never => {
   if ((err as { code?: string }).code === '23505') throw conflict(`${what} already exists`);
@@ -87,14 +88,25 @@ export async function workforceAdminRoutes(app: FastifyInstance, ctx: AppContext
   app.patch(base, auth, async (req) => {
     const access = await guard(ctx, req, 'config.manage');
     const body = parse(z.object({ name: name.optional(), timezone: ianaTimezone.optional(), settings: settingsPatchSchema.optional() }), req.body);
-    const current = (await db.query('SELECT settings FROM wf_organisations WHERE id = $1', [access.orgId])).rows[0].settings as SettingsPatch;
-    const settings = merge(current, body.settings);
-    // A changed notice is a new version: earlier consents were given to different words.
-    if (body.settings?.consentText && body.settings.consentText !== resolveSettings(current).consentText && !body.settings.consentVersion) {
-      throw badRequest('give the new consent notice a new version');
-    }
-    await db.query('UPDATE wf_organisations SET name = COALESCE($2, name), timezone = COALESCE($3, timezone), settings = $4 WHERE id = $1', [access.orgId, body.name ?? null, body.timezone ?? null, JSON.stringify(settings)]);
+    const { modelBefore, modelAfter } = await transaction(db, async (c) => {
+      const current = (await c.query('SELECT settings FROM wf_organisations WHERE id = $1 FOR UPDATE', [access.orgId])).rows[0].settings as SettingsPatch;
+      const settings = merge(current, body.settings);
+      // A changed notice is a new version: earlier consents were given to different words.
+      if (body.settings?.consentText && body.settings.consentText !== resolveSettings(current).consentText && !body.settings.consentVersion) {
+        throw badRequest('give the new consent notice a new version');
+      }
+      const modelBefore = resolveSettings(current).faceModel;
+      await c.query('UPDATE wf_organisations SET name = COALESCE($2, name), timezone = COALESCE($3, timezone), settings = $4 WHERE id = $1', [access.orgId, body.name ?? null, body.timezone ?? null, JSON.stringify(settings)]);
+      const modelAfter = resolveSettings(settings).faceModel;
+      if (modelBefore !== modelAfter) await wf.faceReembed.start(c, access.orgId, modelAfter);
+      return { modelBefore, modelAfter };
+    });
     await log(ctx, req, access, 'org_update', access.orgId, { fields: Object.keys(body.settings ?? {}) });
+    // A different face model: the stored camera fingerprints are recomputed in the background.
+    if (modelAfter !== modelBefore) {
+      await log(ctx, req, access, 'face_model_changed', access.orgId, { from: modelBefore, to: modelAfter });
+      await wf.faceReembed.resume(access.orgId);
+    }
     await wf.config.scheduleOrg(access.orgId);
     return { ok: true };
   });
@@ -176,6 +188,7 @@ export async function workforceAdminRoutes(app: FastifyInstance, ctx: AppContext
     const access = await guard(ctx, req, 'config.manage');
     const id = idParam(req);
     const body = parse(z.object({ name: name.optional(), timezone: ianaTimezone.nullable().optional(), settings: settingsPatchSchema.optional() }), req.body);
+    if (body.settings?.faceModel !== undefined) throw badRequest('the face model is an organisation setting');
     const row = (await db.query('SELECT timezone, settings FROM wf_branches WHERE id = $1 AND org_id = $2', [id, access.orgId])).rows[0];
     if (!row) throw notFound('branch');
     // `settings` replaces the branch overrides, so an override can be removed again.

@@ -1,3 +1,4 @@
+import { configBytes } from '../src/modules/workforce/config-service.js';
 import { describe, expect, it } from 'vitest';
 import { cosine, decode, encode, fitSamples, mean, mergePairs, nearest, pickDiverse, SAMPLE_BYTES_BUDGET } from '../src/modules/workforce/face-groups.js';
 
@@ -74,4 +75,14 @@ describe('fitting samples into the edge message size', () => {
     expect(JSON.stringify(fitted).length).toBeLessThanOrEqual(SAMPLE_BYTES_BUDGET);
     expect(new Set(fitted.map((s) => s.employeeId)).size).toBe(500); // everyone gets some
   });
+});
+
+it('fits the actual AuraFace envelope with non-ASCII metadata and fair allocation', () => {
+  const per: [string, string[]][] = Array.from({ length: 500 }, (_, i) => [`न${i}`, Array(40).fill('a'.repeat(2732))]);
+  const samples = fitSamples(per, SAMPLE_BYTES_BUDGET);
+  const bytes = configBytes({ cameras: [], face: { model: 'auraface-v1', templates: [], samples, minVotes: 2,
+    minFacePx: 60, minSharpness: 40, acceptThreshold: 0.4, reviewThreshold: 0.4, margin: 0.08 }, capture: { maxShots: 6 } });
+  expect(bytes).toBeLessThan(8 * 1024 * 1024);
+  expect(Buffer.byteLength(JSON.stringify(samples))).toBeLessThanOrEqual(SAMPLE_BYTES_BUDGET);
+  expect(new Set(samples.map((s) => s.employeeId)).size).toBe(500);
 });

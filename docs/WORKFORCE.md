@@ -7,7 +7,7 @@ UNOview: same server, database, sign-ins, edge agent and web app.
 
 ```
 CP Plus NVR ──RTSP──▶ edge agent: FFmpeg → person detector (YOLOX-s) → tracker → entry/exit line
-                          └─ only if enabled and enrolled: face detector (YuNet) → quality → embedding (SFace) → match
+                          └─ only if enabled and enrolled: face detector (YuNet) → quality → embedding (SFace or AuraFace) → match
                           │  structured events {camera, time, direction, identity, score}  (no images, no embeddings; face crops of unidentified people only if opted in, see §7)
                           ▼  outbound WSS; queued on disk and re-sent until acknowledged
                      central: verify camera + consent → de-duplicate → attendance, occupancy, alerts, reports
@@ -31,12 +31,65 @@ The edge protocol stays version 2: older agents keep serving video but do no wor
 |---|---|---|---|
 | YOLOX-s (already used) | people | Apache-2.0 | `c5c2d13e…8063` |
 | `face_detection_yunet_2023mar.onnx` | face detection | MIT | `8f2383e4…2fa4` |
-| `face_recognition_sface_2021dec.onnx` | face embedding (128-d) | Apache-2.0 | `0ba9fbfa…4e79` |
+| `face_recognition_sface_2021dec.onnx` | face embedding, model `sface-2021dec` (128-d, default) | Apache-2.0 | `0ba9fbfa…4e79` |
+| `glintr100.onnx` (AuraFace v1, fal.ai) | face embedding, model `auraface-v1` (512-d, ~261 MB) | Apache-2.0 | `a7933ea5…5c60` |
 
-Face models come from [OpenCV Zoo](https://github.com/opencv/opencv_zoo) at commit `48b10fa5`. The setup
+YuNet and SFace come from [OpenCV Zoo](https://github.com/opencv/opencv_zoo) at commit `48b10fa5`. The setup
 scripts verify them, and the agent verifies them again before loading. They run on CPU through
 `onnxruntime-node`. Have the licence and training-data position of the face model reviewed before
 commercial use.
+
+The [fal recognition file](https://huggingface.co/fal/AuraFace-v1/raw/main/glintr100.onnx) is
+260694151 bytes with SHA-256 `a7933ea5330113b01c9b60351d8f4c33003f145d8470ac5f0e52ee2effe25c60`.
+The provisioner pins commit `94ee6ceb788a98a88807db884ae1f00d7e070d23`. The local ONNX graph takes
+`data` float32 [dynamic batch, 3, 112, 112] and returns `1333` float32 [1, 512]. Use one face at a time.
+The first operators are Conv, PRelu and BatchNormalization. None of the first eight subtract or multiply
+the input. Following the [ArcFace reference](https://github.com/deepinsight/insightface/blob/master/python-package/insightface/model_zoo/arcface_onnx.py),
+align the five YuNet landmarks to the 112 pixel template, then use planar RGB `(x - 127.5) / 127.5`.
+JPEG decoding and FFmpeg already provide RGB. YuNet alone uses BGR. SFace continues to take RGB 0–255.
+Both outputs are L2 normalised. The real ONNX regression independently prepares a translated, textured
+JPEG from RGBA and checks every normalised output against direct inference to within 0.00001.
+Neither model detects spoofing.
+
+### Changing the organisation model
+
+Use **Workforce → Settings → Privacy → Face recognition model**. Existing organisations use SFace.
+Only the organisation can choose the model. See [the controlled rollout](AURAFACE_ROLLOUT.md)
+before switching. Never infer readiness from the saved radio button.
+
+1. Verify both models on every relevant site. Review the per-site loaded model in Privacy. A missing
+   acknowledgement or an unavailable model needs investigation even if video and counting work.
+2. Saving a new model creates a durable job alongside the settings change. Only the original site
+   processes its crops. Each authenticated `faceEmbedCrops` request carries up to 32 images. The
+   edge processes one at a time and yields to live analysis. The edge uses valid crop-relative
+   landmarks or requires a single plausible YuNet detection on the 160×160 JPEG.
+3. `GET /api/wf/orgs/:orgId/faces/model-status` reports the selection, per-connection acknowledgements
+   and the job. Pending or running work resumes on reconnect or a one-minute tick. An abandoned lease
+   expires after five minutes. Waiting includes a reason. A failed RPC or invalid response leaves the
+   batch untouched. Processed includes skipped images. A skipped crop has no active vector. Its original
+   image, membership and encrypted alternate remain under the existing deletion and retention rules.
+   Completion requires updated configurations to be acknowledged at participating sites.
+4. Confirmed samples and photo templates are filtered by model, employee eligibility and location.
+   Each model can have its own photo template. A person with only an incompatible template needs new
+   photos in Employees. Compatible confirmed camera samples can be used without another photo.
+5. Selecting SFace again invalidates old work. Previously verified SFace vectors are restored from
+   encrypted alternates, and other eligible images are recomputed. Recheck skipped counts and site
+   acknowledgements. Withdrawal and deletion remove both models' data.
+
+### Decision policy
+
+SFace retains existing overrides. Defaults are 0.45 accept, 0.363 review, 0.05 runner-up margin and
+two agreeing frames. Grouping uses accept, nightly merging adds 0.05, and auto-confirmation requires
+the greater of accept plus 0.15 and 0.60. Near-duplicate sample filtering uses 0.92.
+
+AuraFace is **review only**. The independent starting values `auraReviewThreshold` 0.40,
+`auraMargin` 0.08 and `auraMinVotes` 2 are provisional. Margin and votes can settle a track early.
+Even a unanimous match requires a human decision. A crossing with a candidate enters Review sightings.
+An inside sighting requires confirmation before attendance. General monitoring remains excluded.
+One crop set starts one group, with no automatic joining, merging or employee learning. Only manually
+confirmed samples enter the gallery. Diversity filtering uses 0.995 for near-identical vectors.
+These settings do not establish accuracy. The automatic matching and grouping descriptions below
+apply to SFace. The two models share the per-branch effective face size and sharpness gates.
 
 ## 3. Setup
 
@@ -59,7 +112,7 @@ npm ci
 powershell -ExecutionPolicy Bypass -File scripts\edge\setup-windows.ps1
 ```
 
-The script now also downloads the two face models (~37 MB) into `models\`. Optional entries in `.env.edge`:
+The script now also downloads the face models into `models\` (YuNet and SFace ~37 MB, AuraFace ~261 MB; `EDGE_FACE_MODELS=sface` in the environment skips AuraFace). Optional entries in `.env.edge`:
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -69,7 +122,7 @@ The script now also downloads the two face models (~37 MB) into `models\`. Optio
 | `WORKFORCE_OUTBOX_FILE` | `.edge/workforce-outbox.jsonl` | Unsent events (ids, times, directions; no biometrics). |
 | `ANALYTICS_THREADS` | min(4, cores) | CPU threads for person detection. |
 
-Linux/macOS: `setup-unix.sh` downloads the models too, but only builds when `apps/edge-agent/dist` is
+Linux/macOS: `setup-unix.sh` downloads the models too (`EDGE_FACE_MODELS=all|sface|auraface`, default `all`), but only builds when `apps/edge-agent/dist` is
 missing, so after an update run `npm ci && npm run build -w @unoview/device-sdk -w @unoview/edge-agent` first.
 
 ### Capacity
@@ -88,12 +141,39 @@ an edge machine if needed. Overloaded machines drop frames, which loses fast wal
 4. *Employees*: add or import (CSV/XLSX). Columns: Employee ID, Full name, Branch (required); Department,
    Designation, Shift, Email, Phone, Joining date, Manager ID, Username.
 5. *Settings → Cameras*: choose the doorway cameras. Set entry / exit / bidirectional / monitoring and draw
-   the line; the arrow must point the way people walk **in**.
+   the line; the arrow must point the way people walk **in**. For rooms with people at desks use
+   **Inside camera** (see below).
 6. *Settings → Access*: give sign-ins a workforce role. Create those users with the VMS role **viewer** so
    they get no camera access.
 7. Face recognition (optional): *Settings → Privacy* → review the notice → switch on. For each employee:
    consent (they give it under *My attendance*, or HR records a signed form), then enroll 1–5 photos.
    Enrollment needs an online edge agent.
+
+### Inside cameras (mode `inner`)
+
+Door cameras miss faces, and in a room of 50 people you cannot draw a line. An *Inside camera* needs no line: it
+tracks everyone in view and tries to recognise each person, wherever they stand or sit. A person who stays
+unrecognised (facing away) is tried again every 30 seconds for as long as they are in view.
+
+How it counts:
+
+- Every recognised, confident (matched) sighting on an inside camera at the premises boundary is evidence that the
+  person is inside at that time. Strangers, uncertain matches, suppressed or rejected sightings never count.
+- A sighting while the person is considered outside (or before any entry) opens a session at the sighting time; a
+  sighting while inside extends the day. If the day ends with no exit, it is closed at the last sighting instead of
+  being left *incomplete*, so someone seen only by inside cameras from 09:40 to 17:55 has first in 09:40, last out
+  17:55 and about 8h15 of work. A bare door entry with no later sighting is still *incomplete*.
+- Sightings are face matches, so they are verified evidence. Late and early are computed against the shift as usual.
+- The mode is read when attendance is calculated: switching a camera back to *General monitoring* stops its past
+  sightings counting at the next recalculation.
+- Inside cameras are not door cameras: they are ignored for door coverage, camera-gap detection and the door-based
+  occupancy figures. *Occupancy* shows a separate **In view on inside cameras (estimate)** figure, the sum of people
+  currently in view of the branch's online inside cameras. Two cameras can see the same person, so it is an estimate.
+
+Trial a verified room camera separately at 1920 width, 2–4 fps, with `inner` mode. Preserve actual door
+lines. Minimum face size is an organisation setting with possible branch overrides. A change to 40 px
+affects other cameras inheriting that value. Assess all affected doors before testing it. Smaller faces
+may reduce reliability. YuNet confidence starts at 0.7.
 
 ### Roles
 
@@ -113,7 +193,7 @@ platform admins and VMS operators see every camera, whichever organisation its s
 ## 5. Attendance rules
 
 * Entry and exit come only from a **line crossing** on a premises entry/exit camera, or from a person
-  recording it. Being visible is never enough. Internal doors move people between zones only.
+  recording it. Inside sightings follow the separate rules above. Internal doors move people between zones only.
 * `matched` needs the configured number of agreeing frames, score ≥ accept threshold and a margin over the
   runner-up. `uncertain` waits in *Attendance → Review sightings* and does not count until confirmed.
 * Status: present, late, half day, incomplete (missing check-out or check-in), on leave, holiday, weekly
@@ -144,8 +224,7 @@ Each site shows **Live / Partly live / Not live / Manual only** with the last up
 * **Learning faces from cameras (separate opt-in, off by default, needs recognition on):** Settings →
   Privacy → "Learn faces from cameras". For each person who crosses an entry/exit line, the edge keeps the
   clearest face crops (160×160 JPEG) with their face fingerprints in memory and sends them after the crossing
-  event: 5–10 for someone it did not recognise (unknown or uncertain), 2 for an employee it did. Never on
-  monitoring cameras, never written to the edge disk (a short in-memory queue of 30 sets, 30 minutes, while
+  event or as a separate sighting on a configured camera, including monitoring and inside cameras. 5–10 for someone it did not recognise (unknown or uncertain), 2 for an employee it did. Never written to the edge disk (a short in-memory queue of 30 sets, 30 minutes, while
   central is unreachable). Central stores crops and fingerprints encrypted with the biometric key.
   * Unrecognised faces are grouped by person (one group per person, as far as the fingerprints can tell).
     In **Workforce → Faces**, people with *events.review* (org admin, HR admin, security manager) open a
@@ -216,7 +295,7 @@ answer 404. `O` = `/orgs/:orgId`.
 | Analytics, reports | `GET O/overview` · `GET O/analytics` · `GET/POST O/reports` · `GET O/reports/:id` · `GET O/reports/:id/download?format=csv\|xlsx\|txt` |
 | Operations | `GET O/health` · `GET O/notifications` · `POST O/notifications/read` |
 
-Edge integration uses the existing `/api/edge/connect` WebSocket: RPC `setWorkforceConfig`, `faceExtract`;
+Edge integration uses the existing `/api/edge/connect` WebSocket: RPC `setWorkforceConfig`, `faceExtract`, `faceEmbedCrops`.
 messages `workforce` (events), `workforceAck`, `workforceHealth`, `workforceFaces` (opt-in face crops, best effort).
 `workforceFaces` carries `images` plus, from agents that learn faces, `vectors` (one fingerprint per image),
 `quality`, `identity`, `employeeId`, `score` and `model`; older agents send images only (stored, never grouped).

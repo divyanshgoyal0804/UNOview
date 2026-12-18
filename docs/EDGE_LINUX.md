@@ -21,7 +21,7 @@ cd /opt/unoview
 sudo CENTRAL_URL=wss://your-central/api/edge/connect EDGE_TOKEN=<agentId>.<secret> scripts/edge/install-linux-service.sh
 ```
 
-(The token comes from Settings → Sites → "Create site and token".) The script creates an unprivileged `unoview` user, downloads and verifies MediaMTX and the models, builds the agent, and installs three things:
+(The token comes from Settings → Sites → "Create site and token".) The script creates an unprivileged `unoview` user, downloads and verifies MediaMTX and the models (including the optional AuraFace face model, ~261 MB; set `EDGE_FACE_MODELS=sface` to skip it and download only the lighter SFace model), builds the agent, and installs three things:
 
 | Unit | Job |
 |---|---|
@@ -59,6 +59,43 @@ Settings (in `.env.edge`): `EDGE_UPDATE_BRANCH`, `EDGE_UPDATE_REQUIRE_SIGNED=1` 
 - If the repository is private, give each box a **read-only deploy key** (or a fine-grained read-only token); never a key that can push. Set it up as the `unoview` user, e.g. `sudo -u unoview git -C /opt/unoview remote set-url origin git@github.com:OWNER/REPO.git`.
 - A change that breaks only at runtime, not at startup, is not caught by the rollback. Test on one box first.
 - The health check is "stays running for 45 seconds", not "connected to central". Watch Edge logs after a release.
+
+## Existing installations and face models
+
+The updater runs `EDGE_PREPARE_ONLY=1 scripts/edge/setup-unix.sh` after a new revision is built.
+It exits immediately at the same SHA. Provision existing boxes separately from the checkout as the
+service account, without rerunning the root installer. The installer changes ownership, groups,
+sudoers and services. The following commands only provision or verify weights.
+
+```bash
+node scripts/edge/provision-face-models.mjs
+node scripts/edge/provision-face-models.mjs --verify-only
+```
+
+Node 22+ and curl are required. The provisioner reads `.env.edge` without rewriting it. Explicit process
+environment values take precedence. `WORKFORCE_FACE_MODEL_DIR` defaults to `models` relative to the checkout.
+`EDGE_FACE_MODELS=all` gets both embedders and YuNet. Alternatives include `sface`, `auraface` or a comma
+list. The local recognition opt-out skips the download. Existing verified files are reused. New files are
+checked in the destination directory before atomic replacement. An optional download failure allows
+counting and streaming to continue. The standalone command exits nonzero on verification failure.
+
+For controlled CPU trials after building, run `WORKFORCE_FACE_THREADS=2 node scripts/edge/benchmark-faces.mjs auraface-v1`
+and repeat for `sface-2021dec`. This uses 5 warm-ups and 50 synthetic embeddings, with no camera or stored
+image access. Face sessions use at most four intra-op threads and one inter-op thread. `ANALYTICS_THREADS`
+controls YOLOX separately. The edge logs per-camera frame lag, embedding time including queueing, peak
+pending frames and frame counts each minute. Frame lag starts at decoded frame delivery. Network and
+decoder delay require separate measurement. Inspect face check counters for no detection, size, cut-off,
+pose, exposure, blur and obstruction. A new embedder cannot recover a face that was never captured.
+See [the rollout checklist](AURAFACE_ROLLOUT.md).
+
+## GPU video decoding
+
+H.265 decoding can consume substantial CPU time. On Intel graphics the agent decodes on the GPU (VAAPI) and only scales and analyses on the CPU.
+
+- Install the driver once: `sudo apt install intel-media-va-driver vainfo` (the installer adds the service user to the `render` and `video` groups; restart the service after).
+- `EDGE_HWACCEL` = `auto` (default: use VAAPI on Linux when `/dev/dri/renderD128` is readable and writable), `vaapi` (always try it) or `off`.
+- Check headless support with `vainfo --display drm --device /dev/dri/renderD128`. The agent logs its selection as `video decoding: Intel GPU (VAAPI)` or `video decoding: CPU` at startup.
+- Fallback: if a VAAPI FFmpeg fails before its first frame, the agent logs one warning `hardware video decoding unavailable, using CPU` with the reason and switches that camera and all later ones to CPU decoding until the next restart.
 
 ## Limits
 

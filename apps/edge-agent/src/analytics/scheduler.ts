@@ -15,6 +15,7 @@ export class InferenceScheduler {
   private running = false;
   private closed = false;
   dropped = 0;
+  get queueDepth(): number { return this.pending.size; }
 
   constructor(private readonly getDetector: () => Promise<Detector>) {}
 

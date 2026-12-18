@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import type { AnalyticsCameraConfig, AnalyticsRpcHandler, DeviceEvent, DeviceRuntime } from '@unoview/device-sdk';
 import { parseAnalyticsConfig } from './config.js';
-import { checkFfmpeg, ffmpegPath, FfmpegFrameSource } from './ffmpeg.js';
+import { checkFfmpeg, decoderLabel, ffmpegPath, FfmpegFrameSource } from './ffmpeg.js';
 import { AnalyticsManager } from './manager.js';
 import { InferenceScheduler } from './scheduler.js';
 import type { Detector, FrameSource, LogFn } from './types.js';
@@ -55,7 +55,10 @@ export function createEdgeAnalytics(opts: EdgeAnalyticsOptions): EdgeAnalytics {
   const modelProblem = existsSync(modelPath) ? null : `YOLOX model not found at ${modelPath} (run the setup script or set ANALYTICS_MODEL_PATH)`;
   const disabledReason = ffmpegProblem ?? modelProblem;
   if (disabledReason) opts.log('warn', `analytics disabled: ${disabledReason}`);
-  else opts.log('info', 'analytics ready', { ffmpeg, model: path.basename(modelPath) });
+  else {
+    opts.log('info', 'analytics ready', { ffmpeg, model: path.basename(modelPath) });
+    opts.log('info', `video decoding: ${decoderLabel()}`);
+  }
 
   const loadDetector = async () => {
     const t0 = Date.now();
@@ -73,6 +76,7 @@ export function createEdgeAnalytics(opts: EdgeAnalyticsOptions): EdgeAnalytics {
     new FfmpegFrameSource({
       ffmpeg,
       fps,
+      log: opts.log,
       ...(width && { width }),
       // The camera URL and credentials stay inside the proxy session; FFmpeg only ever sees the loopback proxy URL.
       resolveInput: async () => {

@@ -12,7 +12,7 @@ import { badRequest, conflict, notFound } from '../../lib/errors.js';
 import { inBranch, type Access } from './access.js';
 import type { BiometricService } from './biometric-service.js';
 import type { WorkforceConfigService } from './config-service.js';
-import { autoConfirmScore, cosine, decode, DUPLICATE_SIMILARITY, MAX_LABELLED_SAMPLES, MAX_SAMPLES_PER_EMPLOYEE, pickDiverse, validFingerprint, encode, MATCHED_SHOTS, mean, MERGE_EXTRA, mergePairs, nearest, pairKey } from './face-groups.js';
+import { fingerprint, autoConfirmScore, cosine, decode, DUPLICATE_SIMILARITY, MAX_LABELLED_SAMPLES, MAX_SAMPLES_PER_EMPLOYEE, pickDiverse, validFingerprint, encode, MATCHED_SHOTS, mean, MERGE_EXTRA, mergePairs, nearest, pairKey } from './face-groups.js';
 import { MAX_AGE_MS, MAX_SKEW_MS, type IngestService } from './ingest-service.js';
 import { loadOrg } from './org.js';
 
@@ -97,10 +97,15 @@ export class FaceLearningService {
     const at = new Date(shot.at);
     const age = this.deps.now().getTime() - at.getTime();
     if (age > MAX_AGE_MS || age < -MAX_SKEW_MS) return 0;
-    const settings = (await loadOrg(this.deps.db, camera.org_id)).branches.get(camera.branch_id)?.settings;
+    const org = await loadOrg(this.deps.db, camera.org_id);
+    const settings = org.branches.get(camera.branch_id)?.settings;
     if (!settings || !settings.captureUnknownFaces || !this.deps.biometrics.allowed(settings)) return 0;
+    // Fingerprints of another model than the organisation's (a set in flight while the model was switched) are not comparable.
+    if ((shot.model ?? 'sface-2021dec') !== org.settings.faceModel || (shot.vectors && !shot.model)) return 0;
 
-    const matched = shot.identity === 'matched' && shot.employeeId;
+    const aura = org.settings.faceModel === 'auraface-v1';
+    const matched = !aura && shot.identity === 'matched' && shot.employeeId;
+    if (matched && !shot.vectors) return 0;
     const n = Math.min(shot.images.length, matched ? MATCHED_SHOTS : settings.unknownFaceShots);
     let vectors: Float32Array[] | null = null;
     if (shot.vectors && shot.model) {
@@ -113,18 +118,26 @@ export class FaceLearningService {
       if (!vectors.every((v) => validFingerprint(v, shot.model!))) return 0;
     }
     const model = vectors ? shot.model! : null;
-    const confirmed = Boolean(matched) && shot.score !== undefined && shot.score >= autoConfirmScore(settings.acceptThreshold);
+    const confirmed = !aura && Boolean(matched) && shot.score !== undefined && shot.score >= autoConfirmScore(settings.acceptThreshold);
 
     let novel = false;
     return this.serial(camera.org_id, () =>
       this.tx(async (c) => {
+        const current = await c.query(`SELECT 1 FROM wf_organisations o JOIN wf_branches b ON b.org_id = o.id
+          JOIN sites t ON t.wf_branch_id = b.id WHERE o.id = $1 AND t.id = $2 AND b.id = $3
+          AND COALESCE(o.settings->>'faceModel','sface-2021dec') = $4
+          AND COALESCE(b.settings->>'captureUnknownFaces', o.settings->>'captureUnknownFaces','false') = 'true'
+          AND COALESCE(b.settings->>'faceRecognition', o.settings->>'faceRecognition','false') = 'true' FOR SHARE`,
+          [camera.org_id, siteId, camera.branch_id, org.settings.faceModel]);
+        if (!current.rowCount) return 0;
         if (matched) {
           // Same rules as recognising them at all: active, on face attendance, with consent right now.
           const emp = (
             await c.query(
               `SELECT 1 FROM wf_employees e WHERE e.id = $1 AND e.org_id = $2 AND e.status = 'active' AND e.attendance_method = 'face'
-                 AND EXISTS (SELECT 1 FROM wf_consents k WHERE k.employee_id = e.id AND k.withdrawn_at IS NULL)`,
-              [shot.employeeId, camera.org_id],
+                 AND e.branch_id = $3 AND (e.site_id IS NULL OR e.site_id = $4)
+                 AND EXISTS (SELECT 1 FROM wf_consents k WHERE k.employee_id = e.id AND k.withdrawn_at IS NULL FOR SHARE) FOR SHARE`,
+              [shot.employeeId, camera.org_id, camera.branch_id, siteId],
             )
           ).rows[0];
           if (!emp) return 0;
@@ -177,15 +190,16 @@ export class FaceLearningService {
 
         // Unknown or uncertain: the set is one person, so it joins (or starts) one group as a whole.
         const setMean = mean(inserted);
-        const { rows } = await c.query(
-          'SELECT id, centroid_enc, size, suggested_score FROM wf_face_clusters WHERE org_id = $1 AND branch_id = $2 AND model = $3 FOR UPDATE',
+        if (!validFingerprint(setMean, model!)) return stored;
+        const { rows } = aura ? { rows: [] } : await c.query(
+          'SELECT id, centroid_enc, size, suggested_score FROM wf_face_clusters WHERE org_id = $1 AND branch_id = $2 AND model = $3 AND centroid_enc IS NOT NULL FOR UPDATE',
           [camera.org_id, camera.branch_id, model],
         );
         const clusters = rows.map((r) => ({ id: r.id as string, centroid: this.vec(r.centroid_enc), size: r.size as number, suggested: r.suggested_score as number | null }));
-        const hit = nearest(setMean, clusters);
+        const hit = aura ? null : nearest(setMean, clusters.filter((k) => validFingerprint(k.centroid, model!)));
         // The edge's guess counts only if it names an employee of this organisation.
-        const guess = shot.identity === 'uncertain' && shot.employeeId && shot.score !== undefined
-          ? (await c.query('SELECT 1 FROM wf_employees WHERE id = $1 AND org_id = $2', [shot.employeeId, camera.org_id])).rows[0]
+        const guess = (shot.identity === 'uncertain' || (aura && shot.identity === 'matched')) && shot.employeeId && shot.score !== undefined
+          ? (await c.query('SELECT 1 FROM wf_employees WHERE id = $1 AND org_id = $2 AND branch_id = $3 AND (site_id IS NULL OR site_id = $4)', [shot.employeeId, camera.org_id, camera.branch_id, siteId])).rows[0]
           : undefined;
         const suggestion = guess ? { id: shot.employeeId!, score: shot.score! } : null;
         let clusterId: string;
@@ -239,15 +253,26 @@ export class FaceLearningService {
   }
 
   /** Recompute size and centroid of groups from their samples; delete groups left empty. */
-  protected async refreshClusters(c: PoolClient, ids: string[]): Promise<void> {
+  async refreshClusters(c: PoolClient, ids: string[]): Promise<void> {
     for (const id of ids) {
-      const { rows } = await c.query('SELECT vector_enc FROM wf_face_samples WHERE cluster_id = $1 AND vector_enc IS NOT NULL', [id]);
+      const k = (await c.query('SELECT model, org_id FROM wf_face_clusters WHERE id = $1 FOR UPDATE', [id])).rows[0];
+      if (!k) continue;
+      const { rows } = await c.query('SELECT model, vector_enc, status FROM wf_face_samples WHERE cluster_id = $1 AND org_id = $2', [id, k.org_id]);
       if (!rows.length) {
         await c.query('DELETE FROM wf_face_clusters WHERE id = $1', [id]);
         continue;
       }
-      const centroid = mean(rows.map((r) => this.vec(r.vector_enc)));
-      await c.query('UPDATE wf_face_clusters SET size = $2, centroid_enc = $3 WHERE id = $1', [id, rows.length, this.deps.cipher.encrypt(encode(centroid))]);
+      const valid: Float32Array[] = [];
+      for (const row of rows) {
+        if (row.model !== k.model || !row.vector_enc || row.status === 'rejected') continue;
+        try {
+          const v = fingerprint(this.deps.cipher.decrypt(row.vector_enc), k.model);
+          if (v) valid.push(v);
+        } catch { /* A damaged vector must not erase group membership. */ }
+      }
+      const centroid = mean(valid);
+      const encrypted = validFingerprint(centroid, k.model) ? this.deps.cipher.encrypt(encode(centroid)) : null;
+      await c.query('UPDATE wf_face_clusters SET size = $2, centroid_enc = $3 WHERE id = $1', [id, valid.length, encrypted]);
     }
   }
 
@@ -340,6 +365,8 @@ export class FaceLearningService {
     const n = await this.serial(access.orgId, () =>
       this.tx(async (c) => {
         await this.cluster(access, k.id, c);
+        if (!(await c.query('SELECT 1 FROM wf_consents WHERE employee_id = $1 AND withdrawn_at IS NULL FOR SHARE', [employeeId])).rowCount)
+          throw conflict('consent was withdrawn');
         const r = await c.query("UPDATE wf_face_samples SET employee_id = $2, status = 'confirmed', cluster_id = NULL WHERE cluster_id = $1", [k.id, employeeId]);
         await c.query('DELETE FROM wf_face_clusters WHERE id = $1', [k.id]);
         await c.query("UPDATE wf_employees SET attendance_method = 'face', updated_at = now() WHERE id = $1", [employeeId]);
@@ -487,17 +514,17 @@ export class FaceLearningService {
    */
   async pruneEmployeeSamples(orgId: string, keep = 4 * MAX_SAMPLES_PER_EMPLOYEE): Promise<number> {
     const { rows: over } = await this.deps.db.query(
-      `SELECT s.employee_id FROM wf_face_samples s WHERE s.org_id = $1 AND s.status = 'confirmed' AND s.employee_id IS NOT NULL
+      `SELECT s.employee_id, s.model FROM wf_face_samples s WHERE s.org_id = $1 AND s.status = 'confirmed' AND s.employee_id IS NOT NULL
        GROUP BY s.employee_id, s.model HAVING count(*) > $2`,
       [orgId, keep],
     );
     let deleted = 0;
-    for (const { employee_id: employeeId } of over) {
+    for (const { employee_id: employeeId, model } of over) {
       const { rows } = await this.deps.db.query(
-        "SELECT id, vector_enc, quality FROM wf_face_samples WHERE employee_id = $1 AND status = 'confirmed' AND vector_enc IS NOT NULL ORDER BY captured_at DESC",
-        [employeeId],
+        "SELECT id, vector_enc, quality FROM wf_face_samples WHERE employee_id = $1 AND status = 'confirmed' AND vector_enc IS NOT NULL AND model = $2 ORDER BY captured_at DESC",
+        [employeeId, model],
       );
-      const kept = new Set(pickDiverse(rows.map((r) => ({ id: r.id as string, vector: this.vec(r.vector_enc), quality: r.quality as number })), keep));
+      const kept = new Set(pickDiverse(rows.map((r) => ({ id: r.id as string, vector: this.vec(r.vector_enc), quality: r.quality as number })), keep, model === 'auraface-v1' ? 0.995 : undefined));
       const drop = rows.map((r) => r.id as string).filter((id) => !kept.has(id));
       if (drop.length) deleted += (await this.deps.db.query('DELETE FROM wf_face_samples WHERE id = ANY($1::uuid[])', [drop])).rowCount ?? 0;
     }
@@ -532,9 +559,11 @@ export class FaceLearningService {
    */
   async mergeGroups(orgId: string): Promise<number> {
     const org = await loadOrg(this.deps.db, orgId);
+    if (org.settings.faceModel === 'auraface-v1' ||
+        (await this.deps.db.query("SELECT 1 FROM wf_face_reembed WHERE org_id = $1 AND status <> 'done'", [orgId])).rowCount) return 0;
     return this.serial(orgId, () =>
       this.tx(async (c) => {
-        const { rows } = await c.query('SELECT id, branch_id, model, centroid_enc FROM wf_face_clusters WHERE org_id = $1 FOR UPDATE', [orgId]);
+        const { rows } = await c.query('SELECT id, branch_id, model, centroid_enc FROM wf_face_clusters WHERE org_id = $1 AND model = $2 AND centroid_enc IS NOT NULL FOR UPDATE', [orgId, org.settings.faceModel]);
         const forbidden = new Set(
           (
             await c.query(

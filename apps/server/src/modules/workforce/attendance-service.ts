@@ -99,9 +99,10 @@ export class AttendanceService {
     const { rows: employees } = await this.db.query<EmployeeRow>(
       `SELECT e.id, e.branch_id, e.department_id, e.site_id, e.status, e.attendance_method, e.working_days, e.expected_min, e.grace_in_min,
               ${DATE_SQL('e.joined_on')} AS joined, ${DATE_SQL('e.left_on')} AS left_on, e.created_at,
-              EXISTS (SELECT 1 FROM wf_face_templates t WHERE t.employee_id = e.id) AS enrolled
+              (EXISTS (SELECT 1 FROM wf_face_templates t WHERE t.employee_id = e.id AND t.model = $3)
+                OR EXISTS (SELECT 1 FROM wf_face_samples s WHERE s.employee_id = e.id AND s.model = $3 AND s.vector_enc IS NOT NULL AND s.status = 'confirmed')) AS enrolled
        FROM wf_employees e WHERE e.org_id = $1 AND ($2::uuid[] IS NULL OR e.id = ANY($2::uuid[]))`,
-      [orgId, employeeIds ?? null],
+      [orgId, employeeIds ?? null, org.settings.faceModel],
     );
     if (!employees.length) return [];
     const ids = employees.map((e) => e.id);
@@ -116,7 +117,9 @@ export class AttendanceService {
       this.db.query(
         `SELECT id, employee_id, occurred_at, direction, review FROM wf_events
          WHERE org_id = $1 AND employee_id = ANY($2::uuid[]) AND occurred_at >= $3 AND occurred_at < $4
-           AND boundary = 'premises' AND direction <> 'seen' AND NOT suppressed AND review <> 'rejected' ORDER BY occurred_at`,
+           AND boundary = 'premises' AND NOT suppressed AND review <> 'rejected'
+           AND (direction <> 'seen' OR ((identity = 'matched' OR review = 'confirmed') AND camera_id IN (SELECT camera_id FROM wf_camera_configs WHERE org_id = $1 AND mode = 'inner')))
+         ORDER BY occurred_at`,
         [orgId, ids, rangeFrom, rangeTo],
       ),
       this.db.query(`SELECT branch_id, ${DATE_SQL('date')} AS date FROM wf_holidays WHERE org_id = $1 AND date BETWEEN $2 AND $3`, [orgId, first, last]),
@@ -143,12 +146,12 @@ export class AttendanceService {
       this.db.query(
         `SELECT DISTINCT s.wf_branch_id AS branch_id FROM wf_camera_configs c JOIN cameras cam ON cam.id = c.camera_id
          JOIN devices d ON d.id = cam.device_id JOIN sites s ON s.id = d.site_id
-         WHERE c.org_id = $1 AND c.enabled AND cam.enabled AND c.boundary = 'premises' AND c.mode <> 'monitoring'`,
+         WHERE c.org_id = $1 AND c.enabled AND cam.enabled AND c.boundary = 'premises' AND c.mode NOT IN ('monitoring', 'inner')`,
         [orgId],
       ),
     ]);
 
-    const eventsBy = new Map<string, { id: string; at: Date; direction: 'in' | 'out'; verified: boolean }[]>();
+    const eventsBy = new Map<string, { id: string; at: Date; direction: 'in' | 'out' | 'seen'; verified: boolean }[]>();
     for (const r of events.rows) {
       const list = eventsBy.get(r.employee_id) ?? [];
       list.push({ id: r.id, at: r.occurred_at, direction: r.direction, verified: r.review !== 'pending' });

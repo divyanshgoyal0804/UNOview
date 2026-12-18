@@ -1,10 +1,10 @@
 /** Organisation setup: branches, sites, locations, attendance cameras, people with access, rules, privacy and health. */
 import { useState, type FormEvent } from 'react';
 import { GeometryEditor } from '../../components/GeometryEditor';
-import { Button, Dot, ErrorNote, Field, formatTime, Input, Notice, Panel, Section, Segmented, Select, Switch, Tag, useData } from '../../components/ui';
+import { Button, Dot, ErrorNote, Field, formatTime, Input, Notice, Panel, Section, Segmented, Select, Switch, Tag, useData, usePoll } from '../../components/ui';
 import { Dialog, Resource, Table, useAction } from '../../components/wfui';
 import type { Geometry } from '../../lib/api';
-import { useWf, words, type CameraConfig, type Health, type Structure, type WfSettings } from '../../lib/wf';
+import { useWf, words, type CameraConfig, type FaceModel, type FaceModelStatus, type Health, type Structure, type WfSettings } from '../../lib/wf';
 
 type View = 'structure' | 'cameras' | 'access' | 'rules' | 'privacy' | 'health';
 
@@ -171,7 +171,7 @@ function CameraForm({ camera, onDone }: { camera: Structure['cameras'][number]; 
   const action = useAction();
   const locations = structure.locations.filter((l) => l.siteId === camera.siteId);
   const onLine = (g: Geometry | null) => setC((v) => ({ ...v, line: g?.line ? { a: g.line.a, b: g.line.b, inDirection: g.line.direction === 'b_to_a' ? 'b_to_a' : 'a_to_b' } : null }));
-  const needsLine = c.mode !== 'monitoring';
+  const needsLine = c.mode !== 'monitoring' && c.mode !== 'inner';
   const place = (key: 'locationId' | 'fromLocationId', label: string, none: string) => (
     <Field label={label}>
       <Select value={c[key] ?? ''} onChange={(e) => setC({ ...c, [key]: e.target.value || null })}>
@@ -189,7 +189,9 @@ function CameraForm({ camera, onDone }: { camera: Structure['cameras'][number]; 
             <option value="exit">An exit camera</option>
             <option value="bidirectional">Bidirectional (entry and exit)</option>
             <option value="monitoring">General monitoring (no entry or exit)</option>
+            <option value="inner">Inside camera (recognises people anywhere in view, counts for attendance)</option>
           </Select>
+          {c.mode === 'inner' && <p className="mt-1 text-xs text-muted">Use for rooms where people sit or work. Faces need to be reasonably large: set Analysis width to 1920 for these cameras.</p>}
         </Field>
         <Field label="The line marks" hint="Only premises entrances count for attendance.">
           <Select value={c.boundary} onChange={(e) => setC({ ...c, boundary: e.target.value as CameraConfig['boundary'] })}>
@@ -437,6 +439,68 @@ function BranchForm({ id, overrides }: { id: string; overrides: Partial<WfSettin
   );
 }
 
+const FACE_MODEL_OPTIONS: { value: FaceModel; title: string; detail: string }[] = [
+  { value: 'sface-2021dec', title: 'SFace', detail: 'Default model. Uses the saved SFace thresholds and compatible templates.' },
+  { value: 'auraface-v1', title: 'AuraFace v1 · Review only', detail: 'Requires verified weights on each edge. Confirm proposed identities in Review sightings. Automatic attendance and automatic learning are off for this model.' },
+];
+
+/** Which face model to use, and while a switch is being applied, how far the stored fingerprints are recomputed. */
+export function ModelProgress({ data }: { data: FaceModelStatus }) {
+  const job = data.reembed;
+  return (
+    <div role="status" className="space-y-2 text-sm">
+      <p>Saved model <strong>{data.model}</strong></p>
+      {data.edges.length === 0 && <p>No edge sites assigned.</p>}
+      {data.edges.map((edge, index) => (
+        <p key={index} className="flex flex-wrap items-center gap-2">
+          <Dot tone={edge.online && edge.loadedModel === data.model && !edge.reason ? 'live' : 'warn'} />
+          {edge.name} · {edge.online ? edge.loadedModel ? `Loaded ${edge.loadedModel}` : 'Model unverified' : 'Offline'}
+          {edge.online && edge.reason && <span className="text-muted">{edge.reason}</span>}
+        </p>
+      ))}
+      {job && <>
+        <p className="flex items-center gap-2">
+          <Dot tone={job.status === 'waiting' || job.skipped ? 'warn' : job.status === 'done' ? 'live' : 'accent'} />
+          {job.status === 'done' ? 'Finished' : job.status === 'waiting' ? 'Waiting to retry' : job.status === 'pending' ? 'Queued' : 'Processing'}
+          {' · '}{job.done} of {job.total} pictures processed · {job.skipped} skipped
+        </p>
+        {job.status !== 'done' && <progress className="h-1.5 w-full max-w-md" aria-label="Pictures processed" max={Math.max(job.total, 1)} value={job.done} />}
+        {job.error && <p>{job.error}</p>}
+        {job.skipped > 0 && <p>Skipped pictures cannot be used for matching. Check affected employees and enrol again if needed.</p>}
+      </>}
+    </div>
+  );
+}
+
+function FaceModelChoice({ value, onChange, disabled }: { value: FaceModel; onChange: (m: FaceModel) => void; disabled?: boolean }) {
+  const { api } = useWf();
+  const status = useData(() => api.get<FaceModelStatus>('/faces/model-status'), [api, value]);
+  const job = status.data?.reembed ?? null;
+  const running = Boolean(job && job.status !== 'done');
+  usePoll(status.refresh, running ? 4000 : 30_000);
+  const changed = status.data ? value !== status.data.model : false;
+  return (
+    <fieldset className="mt-4 space-y-2" disabled={disabled}>
+      <legend className="mb-1 text-sm font-medium text-ink">Face recognition model</legend>
+      {FACE_MODEL_OPTIONS.map((o) => (
+        <label key={o.value} className={`flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border p-3 text-sm transition-colors ${value === o.value ? 'border-accent/60 bg-white/[0.06]' : 'border-line hover:border-line-strong'}`}>
+          <input type="radio" name="faceModel" className="mt-1 accent-accent" checked={value === o.value} onChange={() => onChange(o.value)} />
+          <span>
+            <span className="block text-ink">{o.title}</span>
+            <span className="block text-xs text-faint">{o.detail}</span>
+          </span>
+        </label>
+      ))}
+      <p className="max-w-3xl text-xs text-muted">
+        Switching recomputes the stored camera fingerprints in the background, using the pictures already kept; this can take a while with many pictures and needs an edge agent online. Employees with only an incompatible photo template need new photos. Existing templates are kept for rollback.
+      </p>
+      {changed && <Notice>Save to switch across the organisation. Check the loaded model on each site after saving.</Notice>}
+      {status.data && <ModelProgress data={status.data} />}
+      <ErrorNote error={status.error} />
+    </fieldset>
+  );
+}
+
 function Privacy() {
   const { s, set, save, action, saved } = useOrgSettings();
   const { me, structure } = useWf();
@@ -450,8 +514,14 @@ function Privacy() {
       className="space-y-10"
       onSubmit={(e) => {
         e.preventDefault();
+        if (s.faceModel !== original.faceModel && !window.confirm('Switch the face model? Stored camera fingerprints are recomputed in the background, and some employees may need new photos.')) return;
         save({
           faceRecognition: s.faceRecognition,
+          ...(s.faceModel !== original.faceModel && { faceModel: s.faceModel }),
+          auraReviewThreshold: s.auraReviewThreshold,
+          auraMargin: s.auraMargin,
+          auraMinVotes: s.auraMinVotes,
+          matchMargin: s.matchMargin,
           captureUnknownFaces: s.captureUnknownFaces,
           unknownFaceShots: s.unknownFaceShots,
           appearanceLinking: s.appearanceLinking,
@@ -476,6 +546,7 @@ function Privacy() {
           <Switch label="Facial recognition" checked={s.faceRecognition} disabled={!me.faceRecognitionAvailable} onChange={(faceRecognition) => set({ faceRecognition })} />
           {me.faceRecognitionAvailable ? (s.faceRecognition ? 'On, for employees who consent and are enrolled' : 'Off: people are counted, nobody is identified') : 'Disabled on this server'}
         </label>
+        <FaceModelChoice value={s.faceModel} onChange={(faceModel) => set({ faceModel })} disabled={!me.faceRecognitionAvailable} />
         <div className="mt-3 space-y-3">
           <Field label="Consent notice shown to employees"><textarea className="min-h-28 w-full rounded-md border border-line bg-black/30 p-3 text-sm focus:border-accent focus:outline-none focus:ring-4 focus:ring-accent/15" value={s.consentText} minLength={20} maxLength={5000} onChange={(e) => set({ consentText: e.target.value })} /></Field>
           <Field label="Notice version" hint={textChanged ? 'The text changed: give it a new version.' : 'Recorded with each consent.'}><Input required value={s.consentVersion} onChange={(e) => set({ consentVersion: e.target.value })} className="!w-48" /></Field>
@@ -483,11 +554,18 @@ function Privacy() {
         <details className="mt-3">
           <summary className="min-h-11 cursor-pointer text-sm text-muted sm:min-h-0">Matching thresholds</summary>
           <p className="my-2 text-xs text-faint">Scores are cosine similarity, not probabilities. Test on your own cameras before relying on them.</p>
-          <div className="grid gap-3 sm:grid-cols-5">
+          <div className="grid gap-3 sm:grid-cols-3">
+            {s.faceModel === 'auraface-v1' ? <>
+              <Field label="Review at"><Input type="number" step={0.001} min={0.2} max={0.9} value={s.auraReviewThreshold} onChange={(e) => set({ auraReviewThreshold: Number(e.target.value) })} /></Field>
+              <Field label="Minimum lead"><Input type="number" step={0.001} min={0} max={0.3} value={s.auraMargin} onChange={(e) => set({ auraMargin: Number(e.target.value) })} /></Field>
+              <Field label="Agreeing frames"><Input type="number" min={1} max={10} value={s.auraMinVotes} onChange={(e) => set({ auraMinVotes: Number(e.target.value) })} /></Field>
+            </> : <>
+            <Field label="Minimum lead"><Input type="number" step={0.001} min={0} max={0.3} value={s.matchMargin} onChange={(e) => set({ matchMargin: Number(e.target.value) })} /></Field>
             <Field label="Accept at"><Input type="number" step={0.01} min={0.3} max={0.9} value={s.acceptThreshold} onChange={(e) => set({ acceptThreshold: Number(e.target.value) })} /></Field>
             <Field label="Review at"><Input type="number" step={0.001} min={0.2} max={0.9} value={s.reviewThreshold} onChange={(e) => set({ reviewThreshold: Number(e.target.value) })} /></Field>
             <Field label="Agreeing frames"><Input type="number" min={1} max={10} value={s.minVotes} onChange={(e) => set({ minVotes: Number(e.target.value) })} /></Field>
-            <Field label="Min face (px)"><Input type="number" min={32} max={400} value={s.minFacePx} onChange={(e) => set({ minFacePx: Number(e.target.value) })} /></Field>
+            </>}
+            <Field label="Min face (px)" hint="Applies across cameras for both models."><Input type="number" min={32} max={400} value={s.minFacePx} onChange={(e) => set({ minFacePx: Number(e.target.value) })} /></Field>
             <Field label="Min sharpness"><Input type="number" min={0} max={2000} value={s.minSharpness} onChange={(e) => set({ minSharpness: Number(e.target.value) })} /></Field>
           </div>
         </details>

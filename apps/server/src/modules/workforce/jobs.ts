@@ -29,6 +29,8 @@ export class WorkforceJobs {
       notify: NotifyService;
       log: FastifyBaseLogger;
       now: () => Date;
+      /** Resumes an unfinished face re-computation (edge was offline, or the server restarted). */
+      faceReembed?: { resume(orgId?: string): Promise<void> };
       /** Keeps face groups tidy after retention: recount and merge. */
       faceLearning?: { pruneEmployeeSamples(orgId: string): Promise<number>; pruneLabelledGroups(orgId: string): Promise<number>; refreshOrg(orgId: string): Promise<void>; mergeGroups(orgId: string): Promise<number> };
     },
@@ -63,6 +65,7 @@ export class WorkforceJobs {
           }
         };
         const org = await loadOrg(this.deps.db, orgId);
+        await step('face model re-computation', () => this.deps.faceReembed?.resume(orgId) ?? Promise.resolve());
         await step('camera monitoring', () => this.monitor(org));
         await step('daily summary', () => this.summaries(org));
         if (heavy) {
@@ -105,7 +108,7 @@ export class WorkforceJobs {
           await this.deps.db.query('UPDATE wf_coverage_gaps SET to_at = $2 WHERE camera_id = $1 AND to_at IS NULL', [c.cameraId, now]);
           continue;
         }
-        if (c.boundary === 'premises' && c.mode !== 'monitoring') {
+        if (c.boundary === 'premises' && c.mode !== 'monitoring' && c.mode !== 'inner') {
           const since = c.lastFrameAt ? new Date(c.lastFrameAt) : new Date(now.getTime() - STALE_MS);
           await this.deps.db.query('INSERT INTO wf_coverage_gaps (site_id, camera_id, from_at, reason) VALUES ($1,$2,$3,$4) ON CONFLICT (camera_id) WHERE to_at IS NULL DO NOTHING', [site.id, c.cameraId, since, edgeDown ? 'edge offline' : 'no frames']);
         }

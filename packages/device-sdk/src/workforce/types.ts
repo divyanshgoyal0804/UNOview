@@ -2,7 +2,7 @@
 import type { NormPoint } from '../analytics/config.js';
 import type { DeviceRef } from '../runtime/device-runtime.js';
 
-export type WorkforceCameraMode = 'entry' | 'exit' | 'bidirectional' | 'monitoring';
+export type WorkforceCameraMode = 'entry' | 'exit' | 'bidirectional' | 'monitoring' | 'inner';
 
 export interface WorkforceLine {
   a: NormPoint;
@@ -99,6 +99,9 @@ export interface WorkforceFaceShots {
 }
 
 export interface WorkforceStatus {
+  /** Acknowledged after verified weights have been loaded. Missing on legacy agents. */
+  loadedModel?: string | null;
+  cropRpc?: boolean;
   enabled: boolean;
   reason?: string;
   cameras: number;
@@ -115,12 +118,14 @@ export const APPEARANCE_MODEL = 'hsv-v1';
 export const APPEARANCE_DIM = 56;
 
 export interface WorkforceEvent {
+  /** Absent for legacy SFace agents or when face recognition is off. */
+  model?: string;
   /** UUID chosen by the edge: the idempotency key. */
   eventId: string;
   cameraId: string;
   /** ISO-8601 instant of the observation. */
   at: string;
-  /** `in`/`out` = crossed the camera's line; `seen` = presence on a monitoring camera. */
+  /** `in`/`out` = crossed the camera's line; `seen` = presence on a monitoring or inside camera. */
   direction: 'in' | 'out' | 'seen';
   trackId: number;
   identity: IdentityStatus;
@@ -144,6 +149,8 @@ export interface WorkforceCameraHealth {
   avgInferenceMs: number;
   errors: number;
   lastError?: string;
+  /** Tracks currently in view (people, not distinct identities). */
+  peopleInView?: number;
 }
 
 export interface WorkforceHealth {
@@ -164,8 +171,26 @@ export interface FaceExtractResult {
   quality?: { facePx: number; sharpness: number; brightness: number };
 }
 
+/** One stored 160x160 face crop to fingerprint again (a different face model). */
+export interface FaceCropInput {
+  jpegBase64: string;
+  /** Five landmarks in the crop's pixels (image-left eye, image-right eye, nose, left mouth, right mouth). Detected on the crop when absent. */
+  landmarks?: [number, number][];
+}
+
+export interface FaceEmbedCropsResult {
+  /** Base64 little-endian float32 per input, null where no face could be fingerprinted. */
+  vectors: (string | null)[];
+  model: string;
+}
+
+/** Most crops one faceEmbedCrops call accepts. */
+export const FACE_EMBED_CROPS_MAX = 32;
+
 export interface WorkforceRpcHandler {
   setConfig(config: unknown): Promise<WorkforceStatus>;
   /** Enrollment: compute an embedding from one JPEG. The image is discarded afterwards. */
   extractFace(jpegBase64: unknown): Promise<FaceExtractResult>;
+  /** Fingerprint stored face crops with the requested model (re-computation after a model switch). */
+  embedCrops(items: unknown, model: unknown): Promise<FaceEmbedCropsResult>;
 }

@@ -71,11 +71,14 @@ const SELECT = `
          e.designation, e.email, e.phone, e.manager_id, m.full_name AS manager_name, u.username, e.status, e.attendance_method,
          e.working_days, e.expected_min, e.grace_in_min, ${DATE_SQL('e.joined_on')} AS joined_on, ${DATE_SQL('e.left_on')} AS left_on,
          e.photo IS NOT NULL AS has_photo,
-         EXISTS (SELECT 1 FROM wf_face_templates t WHERE t.employee_id = e.id) AS enrolled,
+         (EXISTS (SELECT 1 FROM wf_face_templates t WHERE t.employee_id = e.id AND t.model = COALESCE(org.settings->>'faceModel','sface-2021dec'))
+          OR EXISTS (SELECT 1 FROM wf_face_samples fs WHERE fs.employee_id = e.id AND fs.org_id = e.org_id AND fs.status = 'confirmed'
+            AND fs.vector_enc IS NOT NULL AND fs.model = COALESCE(org.settings->>'faceModel','sface-2021dec'))) AS enrolled,
          CASE WHEN EXISTS (SELECT 1 FROM wf_consents c WHERE c.employee_id = e.id AND c.withdrawn_at IS NULL) THEN 'granted'
               WHEN EXISTS (SELECT 1 FROM wf_consents c WHERE c.employee_id = e.id) THEN 'withdrawn' ELSE 'none' END AS consent,
          sa.shift_id, sa.shift_name
   FROM wf_employees e
+  JOIN wf_organisations org ON org.id = e.org_id
   JOIN wf_branches b ON b.id = e.branch_id
   LEFT JOIN wf_departments d ON d.id = e.department_id
   LEFT JOIN wf_employees m ON m.id = e.manager_id

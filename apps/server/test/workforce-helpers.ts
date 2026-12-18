@@ -11,9 +11,19 @@ export class FakeEdge {
   acked: string[] = [];
   /** jpeg base64 -> embedding the "model" returns; unknown photos are rejected. */
   faces = new Map<string, number[]>();
+  /** The model name faceExtract answers with. */
+  extractModel = 'sface-2021dec';
+  /** faceEmbedCrops requests received. */
+  embedCalls: { model: string; items: { jpegBase64: string; landmarks?: [number, number][] }[] }[] = [];
+  /** Crops (by jpeg) the fake model finds no face in. */
+  noFace = new Set<string>();
+  /** When false, faceEmbedCrops is answered with an error (an agent that predates the RPC). */
+  embedSupported = true;
   private ws!: WebSocket;
+  private target: { url: string; token: string } | null = null;
 
   async connect(url: string, token: string): Promise<void> {
+    this.target = { url, token };
     this.ws = new WebSocket(url, { headers: { Authorization: `Bearer ${token}` } });
     this.ws.on('message', (data) => this.onMessage(decodeMessage(String(data))));
     await new Promise<void>((resolve, reject) => {
@@ -33,14 +43,32 @@ export class FakeEdge {
     if (msg.method === 'setWorkforceConfig') {
       const cfg = msg.params[0] as WorkforceConfig;
       this.configs.push(cfg);
-      reply({ enabled: true, cameras: cfg.cameras.length, faceReason: null, templates: cfg.face?.templates.length ?? 0 });
+      reply({ enabled: true, cameras: cfg.cameras.length, faceReason: null, loadedModel: cfg.face?.model ?? null,
+        cropRpc: this.embedSupported, templates: (cfg.face?.templates.length ?? 0) + (cfg.face?.samples?.length ?? 0) });
     } else if (msg.method === 'faceExtract') {
       const v = this.faces.get(msg.params[0] as string);
       if (!v) return reply({ ok: false, reason: 'the photo is blurred' });
-      const buf = Buffer.alloc(v.length * 4);
-      v.forEach((x, i) => buf.writeFloatLE(x, i * 4));
-      reply({ ok: true, vector: buf.toString('base64'), model: 'sface-2021dec' });
+      const buf = Buffer.alloc((this.extractModel === 'auraface-v1' ? 512 : 128) * 4);
+      const norm = Math.hypot(...v);
+      v.slice(0, buf.length / 4).forEach((x, i) => buf.writeFloatLE(x / norm, i * 4));
+      reply({ ok: true, vector: buf.toString('base64'), model: this.extractModel });
+    } else if (msg.method === 'faceEmbedCrops') {
+      const items = msg.params[0] as { jpegBase64: string; landmarks?: [number, number][] }[];
+      const model = msg.params[1] as string;
+      this.embedCalls.push({ model, items });
+      if (!this.embedSupported) return this.ws.send(encodeMessage({ type: 'res', id: msg.id, ok: false, error: { code: 'NOT_SUPPORTED', message: 'unknown RPC method faceEmbedCrops' } } as never));
+      const dims = model === 'auraface-v1' ? 512 : 128;
+      reply({ vectors: items.map((i) => (this.noFace.has(i.jpegBase64) ? null : unitVector(i.jpegBase64, dims))), model });
     } else reply(null);
+  }
+
+  /** Drop the connection (the site goes offline for central). */
+  disconnect(): void {
+    this.ws?.close();
+  }
+
+  async reconnect(): Promise<void> {
+    await this.connect(this.target!.url, this.target!.token);
   }
 
   send(events: unknown[]): void {
@@ -179,6 +207,19 @@ export async function createWorld(env: Record<string, string> = {}): Promise<Wor
       await s.close();
     },
   };
+}
+
+/** A deterministic unit vector (base64 float32) for a seed string: what the fake model returns. */
+export function unitVector(seed: string, dims: number): string {
+  let h = 2166136261;
+  for (let i = 0; i < seed.length; i++) h = Math.imul(h ^ seed.charCodeAt(i), 16777619);
+  const v = new Float32Array(dims);
+  for (let i = 0; i < dims; i++) {
+    h = Math.imul(h ^ (h >>> 15), 2246822507) + i;
+    v[i] = ((h >>> 0) / 4294967296) - 0.5;
+  }
+  const n = Math.hypot(...v);
+  return Buffer.from(v.map((x) => x / n).buffer).toString('base64');
 }
 
 /** A real (tiny) JPEG, as the edge sends: base64 starting with /9j/. */

@@ -2,12 +2,13 @@
  * Consent and face templates. A template exists only while there is an active consent; enrollment photographs
  * are forwarded to a site's edge agent for feature extraction and are never stored or logged.
  */
-import type { Db } from '../../db/db.js';
+import { fingerprint } from './face-groups.js';
+import { transaction, type Db } from '../../db/db.js';
 import type { CredentialCipher } from '../../lib/crypto.js';
 import { badRequest, conflict, notFound, unavailable } from '../../lib/errors.js';
 import { audit } from '../auth/auth-service.js';
 import type { EdgeHub } from '../edge/edge-hub.js';
-import { FACE_MODEL, type WorkforceConfigService } from './config-service.js';
+import { type WorkforceConfigService } from './config-service.js';
 import { loadOrg } from './org.js';
 
 export function decodeVector(b64: string): Float32Array {
@@ -37,9 +38,9 @@ export class BiometricService {
   ) {}
 
   private async employee(orgId: string, employeeId: string) {
-    const { rows } = await this.deps.db.query('SELECT id, branch_id, status FROM wf_employees WHERE id = $1 AND org_id = $2', [employeeId, orgId]);
+    const { rows } = await this.deps.db.query('SELECT id, branch_id, site_id, status FROM wf_employees WHERE id = $1 AND org_id = $2', [employeeId, orgId]);
     if (!rows[0]) throw notFound('employee');
-    return rows[0] as { id: string; branch_id: string; status: string };
+    return rows[0] as { id: string; branch_id: string; site_id: string | null; status: string };
   }
 
   allowed(settings: { faceRecognition: boolean }): boolean {
@@ -53,15 +54,19 @@ export class BiometricService {
   }
 
   async status(orgId: string, employeeId: string) {
-    await this.employee(orgId, employeeId);
+    const employee = await this.employee(orgId, employeeId);
     const [consents, template, org, camera] = await Promise.all([
       this.deps.db.query('SELECT version, method, reference, granted_at, withdrawn_at FROM wf_consents WHERE employee_id = $1 ORDER BY granted_at DESC LIMIT 20', [employeeId]),
-      this.deps.db.query('SELECT model, samples, updated_at FROM wf_face_templates WHERE employee_id = $1', [employeeId]),
+      this.deps.db.query('SELECT model, samples, updated_at FROM wf_face_templates WHERE employee_id = $1 ORDER BY updated_at DESC', [employeeId]),
       loadOrg(this.deps.db, orgId),
-      this.deps.db.query("SELECT count(*)::int AS n FROM wf_face_samples WHERE employee_id = $1 AND status = 'confirmed'", [employeeId]),
+      this.deps.db.query("SELECT model, vector_enc FROM wf_face_samples WHERE employee_id = $1 AND org_id = $2 AND branch_id = $3 AND status = 'confirmed' AND vector_enc IS NOT NULL", [employeeId, orgId, employee.branch_id]),
     ]);
     const active = consents.rows.find((c) => !c.withdrawn_at);
-    const t = template.rows[0];
+    const t = template.rows.find((r) => r.model === org.settings.faceModel) ?? template.rows[0];
+    const cameraSamples = camera.rows.filter((r) => {
+      if (r.model !== org.settings.faceModel) return false;
+      try { return !!fingerprint(this.deps.cipher.decrypt(r.vector_enc), r.model); } catch { return false; }
+    }).length;
     return {
       consent: active ? ('granted' as const) : consents.rows.length ? ('withdrawn' as const) : ('none' as const),
       consentVersion: active?.version ?? null,
@@ -71,8 +76,12 @@ export class BiometricService {
       enrolled: Boolean(t),
       enrolledAt: t?.updated_at.toISOString() ?? null,
       samples: t?.samples ?? 0,
+      /** Face model of the photo template, and the one the organisation uses now. A template of another model is not sent to the edge. */
+      templateModel: (t?.model as string | undefined) ?? null,
+      currentModel: org.settings.faceModel,
+      needsReenrolment: Boolean(t) && t!.model !== org.settings.faceModel && cameraSamples === 0,
       /** Confirmed camera pictures this person is also recognised by. */
-      cameraSamples: camera.rows[0].n as number,
+      cameraSamples,
     };
   }
 
@@ -131,47 +140,69 @@ export class BiometricService {
 
     const { rows: sites } = await this.deps.db.query(
       `SELECT s.id, s.wf_branch_id AS branch_id FROM sites s JOIN wf_branches b ON b.id = s.wf_branch_id WHERE b.org_id = $1 AND s.mode = 'edge'
-       ORDER BY (s.wf_branch_id = $2) DESC`,
-      [orgId, e.branch_id],
+       AND s.wf_branch_id = $2 AND ($3::uuid IS NULL OR s.id = $3)`,
+      [orgId, e.branch_id, e.site_id],
     );
     const site = sites.find((s) => this.deps.edge.isOnline(s.id));
     if (!site) throw unavailable('enrollment needs an online edge agent in this organisation (face processing happens on the edge)');
 
+    const model = (await loadOrg(this.deps.db, orgId)).settings.faceModel;
+    const status = this.deps.config.currentStatus(site.id);
+    if (status?.loadedModel !== model || status.faceReason) {
+      const ready = await this.deps.config.push(site.id);
+      if (!ready?.enabled || ready.faceReason || (ready.loadedModel !== model && (model !== 'sface-2021dec' || ready.cropRpc)))
+        throw unavailable('Selected face model is not ready on this site');
+    }
     const vectors: Float32Array[] = [];
     for (let i = 0; i < images.length; i++) {
       const result = await this.deps.edge.faceExtract(site.id, images[i]!);
-      if (!result.ok || !result.vector) throw badRequest(`photo ${i + 1}: ${result.reason ?? 'no usable face'}`);
-      if (result.model !== FACE_MODEL) throw badRequest('the edge agent runs a different face model; update it');
-      vectors.push(normalise(decodeVector(result.vector)));
+      if (!result?.ok || !result.vector) throw badRequest(`photo ${i + 1}: ${result?.reason ?? 'no usable face'}`);
+      if (result.model !== model) throw badRequest('the edge agent runs a different face model; update it');
+      const vector = fingerprint(result.vector, model);
+      if (!vector) throw badRequest('edge returned an invalid face vector');
+      vectors.push(vector);
     }
 
     const org = await loadOrg(this.deps.db, orgId);
-    const accept = org.settings.acceptThreshold;
-    if (vectors.some((v) => dot(v, vectors[0]!) < org.settings.reviewThreshold)) throw badRequest('the photos do not appear to show the same person');
+    const settings = org.branches.get(e.branch_id)!.settings;
+    const review = model === 'auraface-v1' ? settings.auraReviewThreshold : settings.reviewThreshold;
+    const accept = model === 'auraface-v1' ? review : settings.acceptThreshold;
+    if (vectors.some((v) => dot(v, vectors[0]!) < review)) throw badRequest('the photos do not appear to show the same person');
     const mean = new Float32Array(vectors[0]!.length);
     for (const v of vectors) v.forEach((x, i) => (mean[i]! += x));
     const template = normalise(mean);
 
     const others = await this.deps.db.query(
-      `SELECT t.employee_id, t.vector_enc FROM wf_face_templates t JOIN wf_employees x ON x.id = t.employee_id WHERE x.org_id = $1 AND t.employee_id <> $2`,
-      [orgId, employeeId],
+      `SELECT t.employee_id, t.vector_enc FROM wf_face_templates t JOIN wf_employees x ON x.id = t.employee_id WHERE x.org_id = $1 AND t.employee_id <> $2 AND t.model = $3`,
+      [orgId, employeeId, model],
     );
     for (const r of others.rows) {
-      if (dot(template, decodeVector(this.deps.cipher.decrypt(r.vector_enc))) >= accept) {
+      const other = fingerprint(this.deps.cipher.decrypt(r.vector_enc), model);
+      if (other && dot(template, other) >= accept) {
         await audit(this.deps.db, { userId, action: 'wf.enroll_duplicate', target: employeeId, detail: { matches: r.employee_id }, ip });
         throw conflict('this face is too similar to another enrolled employee; check that the photos are of the right person');
       }
     }
 
     // The consent may have been withdrawn while the edge was working: insert only against a still-active one.
-    const stored = await this.deps.db.query(
-      `INSERT INTO wf_face_templates (employee_id, consent_id, vector_enc, model, samples, updated_at)
-       SELECT $1, c.id, $3, $4, $5, now() FROM wf_consents c WHERE c.id = $2 AND c.withdrawn_at IS NULL
-       ON CONFLICT (employee_id) DO UPDATE SET consent_id = EXCLUDED.consent_id, vector_enc = EXCLUDED.vector_enc, model = EXCLUDED.model, samples = EXCLUDED.samples, updated_at = now()`,
-      [employeeId, consent.id, this.deps.cipher.encrypt(encodeVector(template)), FACE_MODEL, vectors.length],
-    );
-    if (!stored.rowCount) throw conflict('consent was withdrawn during enrollment');
-    await this.deps.db.query("UPDATE wf_employees SET attendance_method = 'face', updated_at = now() WHERE id = $1", [employeeId]);
+    await transaction(this.deps.db, async (c) => {
+      const current = await c.query(
+        `SELECT 1 FROM wf_employees e JOIN wf_consents k ON k.employee_id = e.id
+         JOIN wf_organisations o ON o.id = e.org_id JOIN wf_branches b ON b.id = e.branch_id AND b.org_id = o.id
+         JOIN sites s ON s.wf_branch_id = b.id AND (e.site_id IS NULL OR s.id = e.site_id)
+         WHERE e.id = $1 AND k.id = $2 AND k.withdrawn_at IS NULL AND e.status = 'active' AND o.id = $3 AND s.id = $4
+           AND COALESCE(o.settings->>'faceModel','sface-2021dec') = $5
+           AND COALESCE(b.settings->>'faceRecognition', o.settings->>'faceRecognition','false') = 'true' FOR SHARE`,
+        [employeeId, consent.id, orgId, site.id, model]);
+      if (!current.rowCount) throw conflict('consent, site or face model changed during enrollment');
+      await c.query(
+        `INSERT INTO wf_face_templates (employee_id, consent_id, vector_enc, model, samples, updated_at)
+         VALUES ($1,$2,$3,$4,$5,now())
+         ON CONFLICT (employee_id, model) DO UPDATE SET consent_id = EXCLUDED.consent_id, vector_enc = EXCLUDED.vector_enc,
+           samples = EXCLUDED.samples, updated_at = now()`,
+        [employeeId, consent.id, this.deps.cipher.encrypt(encodeVector(template)), model, vectors.length]);
+      await c.query("UPDATE wf_employees SET attendance_method = 'face', updated_at = now() WHERE id = $1", [employeeId]);
+    });
     await audit(this.deps.db, { userId, action: 'wf.enrolled', target: employeeId, detail: { samples: vectors.length }, ip });
     await this.deps.config.scheduleOrg(orgId);
     return { samples: vectors.length };

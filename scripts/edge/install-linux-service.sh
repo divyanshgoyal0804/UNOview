@@ -32,12 +32,21 @@ NODE_BIN="$(command -v node)"
 # Dedicated unprivileged user; it owns the checkout and may read the journal (to ship MediaMTX logs).
 id "$SVC_USER" >/dev/null 2>&1 || useradd --system --create-home --home-dir "/var/lib/$SVC_USER" --shell /usr/sbin/nologin "$SVC_USER"
 usermod -aG systemd-journal "$SVC_USER" 2>/dev/null || true
+# GPU video decoding (VAAPI) needs access to /dev/dri.
+for g in render video; do getent group "$g" >/dev/null 2>&1 && { usermod -aG "$g" "$SVC_USER" 2>/dev/null || true; }; done
+command -v vainfo >/dev/null 2>&1 || echo "for GPU video decoding: sudo apt install intel-media-va-driver vainfo"
 chown -R "$SVC_USER":"$SVC_USER" "$ROOT"
 # git refuses to run in a checkout owned by someone else; the service user owns it now.
 runuser -u "$SVC_USER" -- git config --global --add safe.directory "$ROOT"
 
 # Download MediaMTX and the models, build, write .env.edge. Starts nothing.
-runuser -u "$SVC_USER" -- env EDGE_PREPARE_ONLY=1 CENTRAL_URL="${CENTRAL_URL:-}" EDGE_TOKEN="${EDGE_TOKEN:-}" PATH="$PATH" bash -c "cd '$ROOT' && npm ci --no-audit --no-fund && npm run build -w @unoview/device-sdk && npm run build -w @unoview/edge-agent && scripts/edge/setup-unix.sh"
+# Only explicit options override the service's existing .env.edge (including opt-outs).
+edge_options=()
+for key in WORKFORCE_FACE_MODEL_DIR WORKFORCE_FACE_RECOGNITION WORKFORCE_FACE_THREADS ANALYTICS_THREADS EDGE_FACE_MODELS EDGE_HWACCEL; do
+  if [ -n "${!key:-}" ]; then edge_options+=("$key=${!key}"); fi
+done
+runuser -u "$SVC_USER" -- env EDGE_PREPARE_ONLY=1 "${edge_options[@]}" \
+  CENTRAL_URL="${CENTRAL_URL:-}" EDGE_TOKEN="${EDGE_TOKEN:-}" PATH="$PATH" bash -c "cd '$ROOT' && npm ci --no-audit --no-fund && npm run build -w @unoview/device-sdk && npm run build -w @unoview/edge-agent && scripts/edge/setup-unix.sh"
 
 ENV_FILE="$ROOT/.env.edge"
 [ -f "$ENV_FILE" ] || { echo "$ENV_FILE was not created; set CENTRAL_URL and EDGE_TOKEN and run again" >&2; exit 1; }

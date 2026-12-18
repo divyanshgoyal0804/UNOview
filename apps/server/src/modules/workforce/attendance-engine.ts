@@ -18,7 +18,8 @@ export interface ShiftRules {
 export interface AttendanceInputEvent {
   id: string;
   at: Date;
-  direction: 'in' | 'out';
+  /** `seen` = a recognised sighting by an inside camera: evidence that the person is on the premises at that time. */
+  direction: 'in' | 'out' | 'seen';
   /** false = uncertain recognition awaiting a human decision. */
   verified: boolean;
 }
@@ -125,17 +126,31 @@ export function computeDay(input: DayInput): DayResult {
   // Pair entries with exits.
   const sessions: Session[] = [];
   let open: Date | null = null;
+  /** Latest sighting inside the open session, and whether a sighting (not a door entry) opened it. */
+  let lastSeen: Date | null = null;
+  let openedBySighting = false;
   let lastOut: Date | null = null;
   let broken = false;
   for (const e of verified) {
-    if (e.direction === 'in') {
+    if (e.direction === 'seen') {
+      if (!open) {
+        open = e.at;
+        openedBySighting = true;
+      }
+      lastSeen = e.at;
+    } else if (e.direction === 'in') {
       if (open) {
-        if (!flags.includes('multiple_entry')) flags.push('multiple_entry');
-      } else open = e.at;
+        if (!openedBySighting && !flags.includes('multiple_entry')) flags.push('multiple_entry');
+      } else {
+        open = e.at;
+        lastSeen = null;
+        openedBySighting = false;
+      }
     } else {
       if (open) {
         sessions.push({ in: open, out: e.at });
         open = null;
+        lastSeen = null;
       } else {
         // An exit without an entry: something was missed. Record the departure, invent no presence.
         broken = true;
@@ -145,8 +160,14 @@ export function computeDay(input: DayInput): DayResult {
       lastOut = e.at;
     }
   }
+  // Still open but the latest evidence is a sighting: the person was last known to be there at that time.
+  if (open && lastSeen) {
+    sessions.push({ in: open, out: lastSeen });
+    lastOut = lastSeen;
+    open = null;
+  }
   if (open) sessions.push({ in: open, out: null });
-  let firstIn: Date | null = verified.find((e) => e.direction === 'in')?.at ?? null;
+  let firstIn: Date | null = verified.find((e) => e.direction !== 'out')?.at ?? null;
 
   let stillOpen = open !== null;
   const expired = open !== null && secs(open, now) > input.maxPresenceHours * 3600;

@@ -84,6 +84,9 @@ describe('alignment and quality', () => {
   it('accepts a sharp, well lit, frontal face', () => {
     expect(check(gradientFrame(), face())).toMatchObject({ ok: true });
   });
+  it('accepts a small far face the detector is only 0.75 sure about', () => {
+    expect(check(gradientFrame(), face({ score: 0.75 }))).toMatchObject({ ok: true });
+  });
   it.each([
     ['too small', gradientFrame(), face({ box: { x1: 40, y1: 30, x2: 80, y2: 70 } })],
     ['cut off', gradientFrame(), face({ box: { x1: 0, y1: 30, x2: 112, y2: 142 } })],
@@ -91,7 +94,7 @@ describe('alignment and quality', () => {
     ['dark', gradientFrame(200, 200, (x, y) => ((x >> 2) + (y >> 2)) % 2 === 0 ? 30 : 0), face()],
     ['over-exposed', gradientFrame(200, 200, (x, y) => ((x >> 2) + (y >> 2)) % 2 === 0 ? 255 : 220), face()],
     ['turned', gradientFrame(), face({ landmarks: [[78, 82], [114, 82], [112, 102], [82, 122], [111, 122]] })],
-    ['unclear', gradientFrame(), face({ score: 0.6 })],
+    ['unclear', gradientFrame(), face({ score: 0.65 })],
   ])('rejects a face that is %s', (reason, frame, f) => {
     expect(check(frame, f)).toMatchObject({ ok: false, reason: expect.stringContaining(reason) });
   });
@@ -261,7 +264,7 @@ const cam = (over: Partial<WorkforceCameraConfig> = {}): WorkforceCameraConfig =
 
 const withFaces: WorkforceConfig['face'] = { ...matching, model: 'sface-2021dec', templates };
 
-function rig(config: WorkforceConfig, opts: { faces?: FaceEngine | null } = {}) {
+function rig(config: WorkforceConfig, opts: { faces?: FaceEngine | null; settleMs?: number } = {}) {
   const events: WorkforceEvent[] = [];
   const shots: WorkforceFaceShots[] = [];
   const faces = opts.faces === undefined ? new FakeFaces() : opts.faces;
@@ -276,7 +279,7 @@ function rig(config: WorkforceConfig, opts: { faces?: FaceEngine | null } = {}) 
     emit: (e) => void events.push(e),
     emitFaces: (s) => void shots.push(s),
     log: () => undefined,
-    settleMs: 100,
+    settleMs: opts.settleMs ?? 100,
   });
   manager.setConfig(config);
   return { events, shots, manager, faces: faces as FakeFaces };
@@ -303,7 +306,7 @@ describe('workforce pipeline', () => {
     await manager?.close();
     manager = null;
   });
-  const start = (config: WorkforceConfig, opts?: { faces?: FaceEngine | null }) => {
+  const start = (config: WorkforceConfig, opts?: { faces?: FaceEngine | null; settleMs?: number }) => {
     const r = rig(config, opts);
     manager = r.manager;
     return r;
@@ -378,6 +381,46 @@ describe('workforce pipeline', () => {
     expect(s.quality).toHaveLength(2);
   });
 
+  it('accepts an AuraFace config: swaps the embedder, embeds with that model and stamps the shots with it', async () => {
+    class ModelFaces extends FakeFaces {
+      model = 'sface-2021dec';
+      swaps: string[] = [];
+      used: (string | undefined)[] = [];
+      async setModel(m: string) {
+        this.swaps.push(m);
+        this.model = m;
+      }
+      override async embed(frame: Frame, f: DetectedFace, model?: string) {
+        this.used.push(model);
+        return super.embed(frame, f);
+      }
+    }
+    const faces = new ModelFaces();
+    const r = start({ cameras: [cam()], face: { ...withFaces!, model: 'auraface-v1' }, capture: { maxShots: 6, matchedShots: 2 } }, { faces });
+    expect(r.manager.status().faceReason).toBeNull();
+    await walk([{ x: 200, value: 255, from: 170, to: 330 }]);
+    await until(() => r.shots.length === 1);
+    expect(r.events[0]).toMatchObject({ identity: 'uncertain', employeeId: ASHA, model: 'auraface-v1' });
+    expect(faces.swaps).toEqual(['auraface-v1']);
+    expect(new Set(faces.used)).toEqual(new Set(['auraface-v1']));
+    expect(r.shots[0]!.model).toBe('auraface-v1');
+  });
+
+  it('keeps counting, and says why, when the requested face model file is missing', async () => {
+    const faces = Object.assign(new FakeFaces(), { model: 'sface-2021dec', setModel: async () => { throw new Error('face model auraface-v1 not found (glintr100.onnx is missing); run the setup script'); } });
+    const r = start({ cameras: [cam()], face: { ...withFaces!, model: 'auraface-v1' } }, { faces });
+    await walk([{ x: 200, from: 170, to: 330 }]);
+    await until(() => r.events.length === 1);
+    expect(r.events[0]!.identity).toBe('not_evaluated');
+    expect(r.manager.status().faceReason).toMatch(/face model auraface-v1 not found .*run the setup script/);
+    expect(faces.embeds).toBe(0);
+  });
+
+  it('refuses a config for a model this agent does not know', () => {
+    const r = start({ cameras: [cam()], face: { ...withFaces!, model: 'mystery-9' } });
+    expect(r.manager.status().faceReason).toMatch(/central expects face model mystery-9/);
+  });
+
   it('matchedShots absent or 0 sends nothing for matched people', async () => {
     const r = start({ cameras: [cam()], face: withFaces, capture: { maxShots: 6, matchedShots: 0 } });
     await walk([{ x: 200, value: 255, from: 170, to: 330 }]);
@@ -412,8 +455,10 @@ describe('workforce pipeline', () => {
   });
 
   it('collects up to the configured number of pictures while the stranger is in view', async () => {
-    const r = start({ cameras: [cam()], face: withFaces, capture: { maxShots: 6 } });
+    // Exercise the shot cap independently of JPEG encode speed on a busy test host.
+    const r = start({ cameras: [cam()], face: withFaces, capture: { maxShots: 6 } }, { settleMs: 3000 });
     await walk([{ x: 200, value: 200, from: 130, to: 330 }]);
+    await r.manager.close(); // flush the pending crossing after all frames
     await until(() => r.shots.length === 1);
     expect(r.shots[0]!.images.length).toBe(6);
   });
@@ -499,6 +544,49 @@ describe('workforce pipeline', () => {
     await walk([{ x: 200, value: 200, from: 205, to: 210 }], 'cam1', t0 + 21_000);
     await until(() => r.shots.length === 1);
     expect(r.shots[0]).toMatchObject({ sighting: true });
+  });
+
+  /** A person standing still in view: one frame every `stepMs`, `n` frames, colour chosen per frame. */
+  async function stand(n: number, t0: number, value: (i: number) => number, stepMs = 1500, x = 200) {
+    for (let i = 0; i < n; i++) {
+      const frame = synthFrame(t0 + i * stepMs);
+      for (let y = 100; y < 250; y++) frame.data.fill(value(i), (y * W + x) * 3, (y * W + x + 80) * 3);
+      Source.last.get('cam1')!.push(frame);
+      await new Promise((r) => setTimeout(r, 15));
+    }
+  }
+
+  it('an inside camera reports a matched person standing in view as seen, and a stranger as nothing', async () => {
+    const r = start({ cameras: [cam({ mode: 'inner', line: null })], face: withFaces });
+    await stand(6, Date.now(), () => 255);
+    await until(() => r.events.length === 1);
+    expect(r.events[0]).toMatchObject({ cameraId: 'cam1', direction: 'seen', identity: 'matched', employeeId: ASHA });
+    await manager!.close();
+    const r2 = start({ cameras: [cam({ mode: 'inner', line: null })], face: withFaces });
+    await stand(12, Date.now(), () => 200);
+    await new Promise((res) => setTimeout(res, 300));
+    expect(r2.events).toEqual([]);
+  });
+
+  it.each(['inner', 'monitoring'] as const)('a %s camera identifies a long-lived unmatched track once 30 s after its attempts ran out', async (mode) => {
+    const r = start({ cameras: [cam({ mode, line: null })], face: withFaces, capture: { maxShots: 1 } });
+    const t0 = Date.now();
+    await stand(15, t0, () => 200); // stranger-looking: 8 attempts used up
+    expect(r.events).toEqual([]);
+    const used = r.faces.embeds;
+    expect(used).toBe(8);
+    await stand(10, t0 + 15 * 1500, () => 255); // facing the camera now, but still inside the 30 s wait
+    expect(r.faces.embeds).toBe(used);
+    await stand(30, t0 + 25 * 1500, () => 255);
+    await until(() => r.events.length === 1);
+    expect(r.events[0]).toMatchObject({ direction: 'seen', identity: 'matched', employeeId: ASHA });
+    expect(r.shots.filter((s) => s.identity === 'matched' && !s.sighting)).toEqual([]); // no repeat of pictures for the same track
+  });
+
+  it('reports how many people are in view', async () => {
+    const r = start({ cameras: [cam({ mode: 'inner', line: null })], face: null });
+    await stand(4, Date.now(), () => 255);
+    expect(r.manager.health()[0]!.peopleInView).toBe(1);
   });
 
   it('setConfig uses face.samples for matching', async () => {

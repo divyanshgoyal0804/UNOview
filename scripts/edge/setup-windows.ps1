@@ -6,7 +6,7 @@ UNOview edge machine setup for Windows (native processes, no Docker).
   powershell -ExecutionPolicy Bypass -File scripts\edge\setup-windows.ps1
 
 Downloads a pinned MediaMTX release, writes .env.edge (random internal MediaMTX password),
-then starts MediaMTX and the edge agent. Run from a checked-out repository with Node.js >= 20.6.
+then starts MediaMTX and the edge agent. Run from a checked-out repository with Node.js >= 22.
 Windows Defender Firewall will prompt for mediamtx.exe: allow it on private (and public if needed) networks
 so browsers can reach WebRTC ICE on UDP/TCP 8189. No secrets are stored in this script.
 #>
@@ -21,8 +21,14 @@ $Dir = if ($env:EDGE_HOME) { $env:EDGE_HOME } else { Join-Path $Root '.edge' }
 $EnvFile = Join-Path $Root '.env.edge'
 
 if (-not [Environment]::Is64BitOperatingSystem) { throw 'A 64-bit Windows is required' }
-if (-not (Get-Command node -ErrorAction SilentlyContinue)) { throw 'Node.js >= 20.6 is required' }
+if (-not (Get-Command node -ErrorAction SilentlyContinue)) { throw 'Node.js >= 22 is required' }
 
+if (Test-Path $EnvFile) {
+  Get-Content $EnvFile | Where-Object { $_ -match '^(CENTRAL_URL|EDGE_TOKEN)=' } | ForEach-Object {
+    $k, $v = $_ -split '=', 2
+    [Environment]::SetEnvironmentVariable($k, $v, 'Process')
+  }
+}
 $central = $env:CENTRAL_URL
 if (-not $central) { $central = Read-Host 'Central URL (wss://.../api/edge/connect)' }
 $token = $env:EDGE_TOKEN
@@ -75,30 +81,9 @@ if (-not ((Test-Path $Model) -and ((Get-FileHash $Model -Algorithm SHA256).Hash.
     Remove-Item -Force $mtmp -ErrorAction SilentlyContinue
   }
 }
-# --- Workforce face recognition models from the OpenCV Zoo (YuNet: MIT, SFace: Apache-2.0), pinned commit and SHA-256.
-# Optional: without them people are still counted but never identified. Set WORKFORCE_FACE_RECOGNITION=false to skip.
-$Zoo = 'https://media.githubusercontent.com/media/opencv/opencv_zoo/48b10fa505aeb51fbd127fc60a5c660040e823b7/models'
-$FaceModels = @(
-  @{ Path = 'face_detection_yunet/face_detection_yunet_2023mar.onnx'; Sha = '8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4' },
-  @{ Path = 'face_recognition_sface/face_recognition_sface_2021dec.onnx'; Sha = '0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79' }
-)
-if ($env:WORKFORCE_FACE_RECOGNITION -ne 'false') {
-  foreach ($m in $FaceModels) {
-    $dest = Join-Path $ModelDir (Split-Path $m.Path -Leaf)
-    if ((Test-Path $dest) -and ((Get-FileHash $dest -Algorithm SHA256).Hash.ToLower() -eq $m.Sha)) { continue }
-    Write-Host "Downloading $(Split-Path $m.Path -Leaf)..."
-    $ftmp = [IO.Path]::GetTempFileName()
-    try {
-      Invoke-WebRequest "$Zoo/$($m.Path)" -OutFile $ftmp
-      if ((Get-FileHash $ftmp -Algorithm SHA256).Hash.ToLower() -ne $m.Sha) { throw 'checksum mismatch' }
-      Move-Item -Force $ftmp $dest
-    } catch {
-      Write-Warning "Could not download/verify a face model ($($_.Exception.Message)); face recognition will stay off."
-    } finally {
-      Remove-Item -Force $ftmp -ErrorAction SilentlyContinue
-    }
-  }
-}
+# Optional for counting. The provisioner reads .env.edge without changing it.
+node (Join-Path $Root 'scripts/edge/provision-face-models.mjs')
+if ($LASTEXITCODE -ne 0) { Write-Warning 'Some face models unavailable.' }
 function Find-Ffmpeg {
   if ($env:FFMPEG_PATH -and (Test-Path $env:FFMPEG_PATH)) { return $env:FFMPEG_PATH }
   $cmd = Get-Command ffmpeg -ErrorAction SilentlyContinue
@@ -132,6 +117,10 @@ if (-not (Test-Path $EnvFile)) {
     "EDGE_MEDIAMTX_PASS=$pass",
     '# MTX_WEBRTCADDITIONALHOSTS=   # public/LAN IP browsers use for WebRTC ICE (optional)'
   ) | Set-Content -Encoding ascii $EnvFile
+  foreach ($key in 'WORKFORCE_FACE_MODEL_DIR','WORKFORCE_FACE_RECOGNITION','WORKFORCE_FACE_THREADS','ANALYTICS_THREADS','EDGE_FACE_MODELS','EDGE_HWACCEL') {
+    $value = [Environment]::GetEnvironmentVariable($key)
+    if ($value) { Add-Content -Encoding ascii -Path $EnvFile -Value "$key=$value" }
+  }
   # Restrict the file to the current user.
   icacls $EnvFile /inheritance:r /grant:r "$($env:USERNAME):(R,W)" | Out-Null
   Write-Host "Wrote $EnvFile"
